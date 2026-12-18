@@ -23,8 +23,16 @@ internal class Share(
 // One authenticated, atomic file per favorite. A damaged entry can be deleted
 // independently. Even the label and path stay out of SharedPreferences.
 internal class Favorites(context: Context) {
-    private val folder = File(context.noBackupFilesDir, "favorites")
-    private val alias = "framegen.favorites.v1"
+    private val files = SecureFiles(context, "favorites")
+    fun ids() = files.ids()
+    fun delete(id: String) = files.delete(id)
+    fun save(share: Share) = files.write(share.id) { FavoriteCodec.encode(share, it) }
+    fun read(id: String) = files.read(id) { bytes, key -> FavoriteCodec.decode(bytes, id, key) }
+}
+
+internal class SecureFiles(context: Context, name: String) {
+    private val folder = File(context.noBackupFilesDir, name)
+    private val alias = "framegen.$name.v1"
     private fun file(id: String) = AtomicFile(File(folder, UUID.fromString(id).toString()))
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -38,10 +46,10 @@ internal class Favorites(context: Context) {
         return generator.generateKey()
     }
 
-    fun save(share: Share) {
+    fun write(id: String, encode: (SecretKey) -> ByteArray) {
         check(folder.isDirectory || folder.mkdirs())
-        val bytes = FavoriteCodec.encode(share, key(true))
-        val target = file(share.id)
+        val bytes = encode(key(true))
+        val target = file(id)
         val stream = target.startWrite()
         try {
             stream.write(bytes)
@@ -55,5 +63,5 @@ internal class Favorites(context: Context) {
     fun ids() = folder.list().orEmpty().filter { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) }
     fun delete(id: String) = file(id).delete()
 
-    fun read(id: String) = FavoriteCodec.decode(file(id).readFully(), id, key(false))
+    fun <T> read(id: String, decode: (ByteArray, SecretKey) -> T) = decode(file(id).readFully(), key(false))
 }

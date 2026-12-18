@@ -424,6 +424,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             MPVLib.command(arrayOf(load, filepath, "append"))
             showToast(getString(R.string.notice_file_appended))
             moveTaskToBack(true)
+        } else if (intent.action == DirectoryQueue.ACTION) {
+            DirectoryQueue.load(filepath)
         } else {
             MPVLib.command(arrayOf(load, filepath))
         }
@@ -2115,6 +2117,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun event(eventId: Int) {
+        if (eventId == MpvEvent.MPV_EVENT_FILE_LOADED) {
+            MPVLib.getPropertyString("path")?.takeIf { it.startsWith("fgvideo://") }
+                ?.let { DirectoryQueue.fileLoaded(applicationContext, it) }
+        }
         if (eventId == MpvEvent.MPV_EVENT_SHUTDOWN)
             finishWithResult(if (playbackHasStarted) RESULT_OK else RESULT_CANCELED)
 

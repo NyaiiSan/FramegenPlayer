@@ -89,7 +89,8 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
         MPVLib.setOptionString("force-window", "yes")
 
         if (filePath != null) {
-            MPVLib.command(arrayOf(if (isDirectoryList) "loadlist" else "loadfile", filePath as String))
+            if (isDirectoryList) DirectoryQueue.load(requireNotNull(filePath))
+            else MPVLib.command(arrayOf("loadfile", requireNotNull(filePath)))
             filePath = null
         } else {
             // We disable video output when the context disappears, enable it back

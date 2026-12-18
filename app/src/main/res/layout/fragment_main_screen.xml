@@ -70,6 +70,14 @@
         </LinearLayout>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="24dp" android:layout_marginBottom="12dp"
+            android:textAppearance="?attr/textAppearanceTitleLarge" android:text="历史播放目录"/>
+        <FrameLayout android:id="@+id/history" android:layout_width="match_parent"
+            android:layout_height="wrap_content"/>
+        <TextView android:id="@+id/historyEmpty" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" android:text="播放整个目录后，可在这里继续上次的播放列表。"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="24dp" android:layout_marginBottom="12dp"
             android:textAppearance="?attr/textAppearanceTitleLarge" android:text="收藏夹"/>
         <LinearLayout android:id="@+id/favorites" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="vertical"/>
