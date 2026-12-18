@@ -43,6 +43,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - name: Prepare Android SDK and NDK
         run: bash ci/android-sdk.sh
       - name: Install native build dependencies
@@ -57,7 +58,7 @@ jobs:
           python3 ci/test_build.py
           clang-18 -std=c11 -O2 -Wall -Werror -fsanitize=address,undefined ci/test_framegen.c -lm -o "$RUNNER_TEMP/test_framegen"
           "$RUNNER_TEMP/test_framegen"
-          ./gradlew --no-configuration-cache :app:compileDefaultReleaseKotlin :app:testDefaultDebugUnitTest
+          bash ci/gradle.sh --no-configuration-cache :app:compileDefaultReleaseKotlin :app:testDefaultDebugUnitTest
       - name: Build LSFG Hexagon and run host tests
         run: bash ci/lsfg.sh
       - name: Compile ANVIL-S INT8 for selected Snapdragon devices

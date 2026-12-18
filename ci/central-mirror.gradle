@@ -1,0 +1,19 @@
+// Resolve Android artifacts before contacting Central. A 429 from Central
+// can otherwise stop resolution before Gradle even tries Google Maven.
+beforeProject { project ->
+    [project.buildscript.repositories, project.repositories].each { repos ->
+        repos.google {
+            name = 'FrameGenAndroid'
+            content {
+                includeGroupByRegex 'androidx[.].*'
+                includeGroupByRegex 'com[.]android([.].*)?'
+                includeGroup 'com.google.android.material'
+                includeGroup 'com.google.testing.platform'
+            }
+        }
+        repos.maven {
+            name = 'GoogleCloudMavenCentral'
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+    }
+}

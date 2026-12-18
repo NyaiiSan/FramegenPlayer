@@ -44,7 +44,7 @@ if [ -z "$DONT_BUILD_RELEASE" ]; then
 	targets+=(assembleRelease)
 	[ -n "$BUNDLE" ] && targets+=(bundleRelease)
 fi
-./gradlew "${targets[@]}"
+bash ci/gradle.sh "${targets[@]}"
 
 if [ -n "$ANDROID_SIGNING_KEY" ]; then
 	cd "${MPV_ANDROID}/app/build/outputs/apk"
