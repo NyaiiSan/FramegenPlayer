@@ -1,17 +1,16 @@
 package `is`.xyz.mpv
 
 import `is`.xyz.mpv.databinding.DialogPlaylistBinding
-import android.content.res.ColorStateList
+import `is`.xyz.mpv.databinding.DialogPlaylistItemBinding
 import android.graphics.Typeface
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
-import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 
-internal class PlaylistDialog(private val player: MPVView) {
+internal class PlaylistDialog(private val player: MPVView, private val close: () -> Unit) {
     private lateinit var binding: DialogPlaylistBinding
 
     private var playlist = listOf<MPVView.PlaylistItem>()
@@ -30,7 +29,7 @@ internal class PlaylistDialog(private val player: MPVView) {
 
         // Set up recycler view
         binding.list.adapter = CustomAdapter(this)
-        binding.list.setHasFixedSize(true)
+        binding.closeBtn.setOnClickListener { close() }
         refresh()
 
         binding.fileBtn.setOnClickListener { listeners?.pickFile() }
@@ -42,10 +41,9 @@ internal class PlaylistDialog(private val player: MPVView) {
         }
         binding.repeatBtn.setOnClickListener {
             player.cycleRepeat()
-            refresh()
+            updateRepeat()
         }
 
-        Utils.handleInsetsAsPadding(binding.root)
         return binding.root
     }
 
@@ -54,64 +52,65 @@ internal class PlaylistDialog(private val player: MPVView) {
         playlist = player.loadPlaylist()
         Log.v(TAG, "PlaylistDialog: loaded ${playlist.size} items")
         binding.list.adapter!!.notifyDataSetChanged()
-        binding.list.scrollToPosition(playlist.indexOfFirst { it.index == selectedIndex })
-
-        /*
-         * At least on api 33 there is in some cases a (reproducible) bug, where the space below the
-         * recycler view for the two buttons is not taken into account and they go out-of-bounds of the
-         * alert dialog. This fixes it.
-         */
-        binding.list.post {
-            binding.list.parent.requestLayout()
-        }
-
-        val accent = ContextCompat.getColor(binding.root.context, R.color.accent)
-        val disabled = ContextCompat.getColor(binding.root.context, R.color.alpha_disabled)
-        //
-        val shuffleState = player.getShuffle()
+        val position = playlist.indexOfFirst { it.index == selectedIndex }
+        if (position >= 0) binding.list.scrollToPosition(position)
+        binding.progress.isVisible = position >= 0
+        binding.progress.text = binding.root.context.getString(R.string.queue_progress, position + 1, playlist.size)
         binding.shuffleBtn.apply {
             isEnabled = playlist.size > 1
-            imageTintList = if (isEnabled)
-                if (shuffleState) ColorStateList.valueOf(accent) else null
-            else
-                ColorStateList.valueOf(disabled)
+            isSelected = isEnabled && player.getShuffle()
+            contentDescription = context.getString(if (isSelected) R.string.queue_shuffle_on else R.string.queue_shuffle_off)
+            tooltipText = contentDescription
         }
+        updateRepeat()
+    }
+
+    private fun updateRepeat() {
         val repeatState = player.getRepeat()
         binding.repeatBtn.apply {
-            imageTintList = if (repeatState > 0) ColorStateList.valueOf(accent) else null
-            setImageResource(if (repeatState == 2) R.drawable.ic_repeat_one_24dp else R.drawable.ic_repeat_24dp)
+            isSelected = repeatState > 0
+            setIconResource(if (repeatState == 2) R.drawable.ic_repeat_one_24dp else R.drawable.ic_repeat_24dp)
+            contentDescription = context.getString(when (repeatState) {
+                2 -> R.string.queue_repeat_one
+                1 -> R.string.queue_repeat_all
+                else -> R.string.queue_repeat_off
+            })
+            tooltipText = contentDescription
         }
     }
 
     private fun clickItem(position: Int) {
-        val item = playlist[position]
+        val item = playlist.getOrNull(position) ?: return
         listeners?.onItemPicked(item)
     }
 
     class CustomAdapter(private val parent: PlaylistDialog) :
         RecyclerView.Adapter<CustomAdapter.ViewHolder>() {
 
-        class ViewHolder(private val parent: PlaylistDialog, view: View) :
-            RecyclerView.ViewHolder(view) {
-            private val textView: TextView
-
+        class ViewHolder(parent: PlaylistDialog, private val row: DialogPlaylistItemBinding) :
+            RecyclerView.ViewHolder(row.root) {
             init {
-                textView = view.findViewById(android.R.id.text1)
-                view.setOnClickListener {
-                    parent.clickItem(bindingAdapterPosition)
-                }
+                itemView.setOnClickListener { parent.clickItem(bindingAdapterPosition) }
             }
 
             fun bind(item: MPVView.PlaylistItem, selected: Boolean) {
-                textView.text = item.title ?: Utils.fileBasename(item.filename)
-                textView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                itemView.isSelected = selected
+                row.number.isVisible = !selected
+                row.number.text = (item.index + 1).toString()
+                row.current.isVisible = selected
+                // Only directory playlists use relative paths as their display titles.
+                val title = item.title?.takeIf { it.isNotBlank() } ?: Utils.fileBasename(item.filename)
+                val folder = if (item.filename.startsWith("fgvideo://")) title.substringBeforeLast('/', "") else ""
+                row.folder.isVisible = folder.isNotEmpty()
+                row.folder.text = folder
+                row.title.text = if (folder.isEmpty()) title else title.substringAfterLast('/')
+                row.title.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             }
         }
 
         override fun onCreateViewHolder(viewGroup: ViewGroup, viewType: Int): ViewHolder {
-            val view = LayoutInflater.from(viewGroup.context)
-                .inflate(R.layout.dialog_playlist_item, viewGroup, false)
-            return ViewHolder(parent, view)
+            val inflater = LayoutInflater.from(viewGroup.context)
+            return ViewHolder(parent, DialogPlaylistItemBinding.inflate(inflater, viewGroup, false))
         }
 
         override fun onBindViewHolder(viewHolder: ViewHolder, position: Int) {

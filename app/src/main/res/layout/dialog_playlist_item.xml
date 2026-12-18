@@ -1,22 +1,28 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:orientation="horizontal"
-    android:layout_width="match_parent"
-    android:layout_height="?listPreferredItemHeightSmall"
-    android:paddingLeft="?attr/listPreferredItemPaddingLeft"
-    android:paddingRight="?attr/listPreferredItemPaddingRight"
-    android:background="?selectableItemBackground">
-
-    <TextView
-        android:id="@android:id/text1"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:ellipsize="middle"
-        android:gravity="center_vertical"
-        android:singleLine="true"
-        android:textAppearance="?textAppearanceListItemSmall"
-        tools:text="example.mp3" />
-
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:minHeight="54dp" android:gravity="center_vertical" android:orientation="horizontal"
+    android:paddingVertical="9dp" android:paddingEnd="14dp" android:clickable="true" android:focusable="true"
+    android:background="@drawable/playback_queue_row" android:foreground="?attr/selectableItemBackground">
+    <FrameLayout android:layout_width="48dp" android:layout_height="wrap_content">
+        <TextView android:id="@+id/number" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center" android:fontFeatureSettings="tnum"
+            android:textAppearance="?attr/textAppearanceLabelLarge" android:textColor="?attr/colorOnSurfaceVariant"
+            tools:text="12"/>
+        <ImageView android:id="@+id/current" android:layout_width="24dp" android:layout_height="24dp"
+            android:layout_gravity="center" android:importantForAccessibility="no"
+            android:src="@drawable/round_play_arrow_24" app:tint="?attr/colorOnSecondaryContainer"/>
+    </FrameLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:id="@+id/title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:maxLines="2" android:ellipsize="end"
+            android:textAppearance="?attr/textAppearanceBodyLarge" android:textColor="@color/playback_queue_text"
+            tools:text="第十二集 · 雪夜.mkv"/>
+        <TextView android:id="@+id/folder" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="middle"
+            android:textAppearance="?attr/textAppearanceBodySmall" android:textColor="@color/playback_queue_text"
+            android:alpha="0.8" tools:text="剧集 / 第二季"/>
+    </LinearLayout>
 </LinearLayout>

@@ -227,4 +227,20 @@
     <!-- File picker -->
     <string name="nnf_name">Name</string>
     <string name="nnf_permission_external_write_denied">Permission to access file system denied</string>
+
+    <string name="playback_settings_title">Playback settings</string>
+    <string name="advanced_settings_title">Advanced settings</string>
+    <string name="playback_close">Close</string>
+    <string name="queue_progress">%1$d of %2$d</string>
+    <string name="queue_shuffle_on">Shuffle on</string>
+    <string name="queue_shuffle_off">Shuffle off</string>
+    <string name="queue_repeat_off">Repeat off</string>
+    <string name="queue_repeat_all">Repeat playlist</string>
+    <string name="queue_repeat_one">Repeat one</string>
+    <string name="queue_add_file">Add file</string>
+    <string name="queue_add_url">Add URL</string>
+    <string name="menu_add_audio">Add audio track</string>
+    <string name="menu_add_sub">Add subtitles</string>
+    <string name="menu_chapter_prev">Previous chapter</string>
+    <string name="menu_chapter_next">Next chapter</string>
 </resources>

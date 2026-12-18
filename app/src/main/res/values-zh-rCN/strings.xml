@@ -177,4 +177,20 @@
     <string name="nnf_permission_external_write_denied">访问文件系统权限未被准许</string>
     <string name="pref_header_about_mpv">关于 mpv</string>
     <string name="pref_material_you_theming_title">莫奈动态色彩</string>
+
+    <string name="playback_settings_title">播放设置</string>
+    <string name="advanced_settings_title">高级设置</string>
+    <string name="playback_close">关闭</string>
+    <string name="queue_progress">第 %1$d 项，共 %2$d 项</string>
+    <string name="queue_shuffle_on">已开启随机播放</string>
+    <string name="queue_shuffle_off">已关闭随机播放</string>
+    <string name="queue_repeat_off">已关闭循环播放</string>
+    <string name="queue_repeat_all">列表循环</string>
+    <string name="queue_repeat_one">单集循环</string>
+    <string name="queue_add_file">添加文件</string>
+    <string name="queue_add_url">添加链接</string>
+    <string name="menu_add_audio">加载音轨</string>
+    <string name="menu_add_sub">加载字幕</string>
+    <string name="menu_chapter_prev">上一章</string>
+    <string name="menu_chapter_next">下一章</string>
 </resources>

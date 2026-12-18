@@ -1,99 +1,43 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical" android:layout_width="match_parent"
-    android:layout_height="match_parent">
-
-    <!-- Since this dialog does not scroll, don't add too many buttons here! -->
-
-    <TableRow
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <Button
-            android:id="@+id/audioBtn"
-            style="@style/Widget.AppCompat.Button.Borderless"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/open_external_audio"
-            android:textAllCaps="false" />
-
-        <Button
-            android:id="@+id/subBtn"
-            style="@style/Widget.AppCompat.Button.Borderless"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/open_external_sub"
-            android:textAllCaps="false" />
-    </TableRow>
-
-    <Button
-        android:id="@+id/playlistBtn"
-        style="@style/Widget.AppCompat.Button.Borderless"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/action_playlist"
-        android:textAllCaps="false" />
-
-    <Button
-        android:id="@+id/backgroundBtn"
-        style="@style/Widget.AppCompat.Button.Borderless"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/resume_bg_playback"
-        android:textAllCaps="false" />
-
-    <TableRow
-        android:id="@+id/rowChapter"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <Button
-            android:id="@+id/chapterBtn"
-            style="@style/Widget.AppCompat.Button.Borderless"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="4"
-            android:text="@string/chapter_button"
-            android:textAllCaps="false" />
-
-        <Button
-            android:id="@+id/chapterPrev"
-            style="@style/Widget.AppCompat.Button.Borderless"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="@drawable/alpha_darken"
-            android:text="@string/dialog_prev"
-            android:textAllCaps="false" />
-
-        <Button
-            android:id="@+id/chapterNext"
-            style="@style/Widget.AppCompat.Button.Borderless"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="@drawable/alpha_darken"
-            android:text="@string/dialog_next"
-            android:textAllCaps="false" />
-
-    </TableRow>
-
-    <Button
-        android:id="@+id/advancedBtn"
-        style="@style/Widget.AppCompat.Button.Borderless"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/advanced_menu"
-        android:textAllCaps="false" />
-
-    <Button
-        android:id="@+id/orientationBtn"
-        style="@style/Widget.AppCompat.Button.Borderless"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/switch_orientation"
-        android:textAllCaps="false" />
-
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:paddingVertical="12dp">
+    <LinearLayout style="@style/PlaybackMenuRow" android:paddingStart="24dp" android:paddingEnd="12dp">
+        <TextView android:id="@+id/menuTitle" style="@style/PlaybackMenuTitle"/>
+        <com.google.android.material.button.MaterialButton android:id="@+id/closeBtn" style="@style/PlaybackMenuIcon"
+            app:icon="@drawable/fg_close" android:contentDescription="@string/playback_close"/>
+    </LinearLayout>
+    <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:scrollbars="vertical" android:clipToPadding="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="4dp">
+            <LinearLayout style="@style/PlaybackMenuRow">
+                <com.google.android.material.button.MaterialButton android:id="@+id/audioBtn" style="@style/PlaybackMenuTile"
+                    android:text="@string/menu_add_audio" app:icon="@drawable/ic_audiotrack_black_24dp"/>
+                <com.google.android.material.button.MaterialButton android:id="@+id/subBtn" style="@style/PlaybackMenuTile"
+                    android:text="@string/menu_add_sub" app:icon="@drawable/ic_subtitles_black_24dp"/>
+            </LinearLayout>
+            <com.google.android.material.button.MaterialButton android:id="@+id/playlistBtn" style="@style/PlaybackMenuAction"
+                android:text="@string/action_playlist" app:icon="@drawable/fg_list"/>
+            <LinearLayout android:id="@+id/rowChapter" style="@style/PlaybackMenuRow">
+                <com.google.android.material.button.MaterialButton android:id="@+id/chapterBtn" style="@style/PlaybackMenuAction"
+                    android:text="@string/chapter_button" app:icon="@drawable/round_video_settings_24"
+                    android:layout_width="0dp" android:layout_weight="1" android:minWidth="0dp"/>
+                <com.google.android.material.button.MaterialButton android:id="@+id/chapterPrev" style="@style/PlaybackMenuIcon"
+                    app:icon="@drawable/ic_skip_previous_black_24dp"
+                    android:contentDescription="@string/menu_chapter_prev"/>
+                <com.google.android.material.button.MaterialButton android:id="@+id/chapterNext" style="@style/PlaybackMenuIcon"
+                    app:icon="@drawable/ic_skip_next_black_24dp"
+                    android:contentDescription="@string/menu_chapter_next"/>
+            </LinearLayout>
+            <com.google.android.material.button.MaterialButton android:id="@+id/backgroundBtn" style="@style/PlaybackMenuAction"
+                android:text="@string/resume_bg_playback" app:icon="@drawable/fg_headphones"/>
+            <com.google.android.material.button.MaterialButton android:id="@+id/orientationBtn" style="@style/PlaybackMenuAction"
+                android:text="@string/switch_orientation" app:icon="@drawable/fg_orientation"/>
+            <com.google.android.material.divider.MaterialDivider android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginHorizontal="16dp" android:layout_marginVertical="4dp"/>
+            <com.google.android.material.button.MaterialButton android:id="@+id/advancedBtn" style="@style/PlaybackMenuAction"
+                android:text="@string/advanced_settings_title" app:icon="@drawable/round_settings_24"/>
+        </LinearLayout>
+    </ScrollView>
 </LinearLayout>

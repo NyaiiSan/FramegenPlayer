@@ -1,81 +1,43 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="24dp"
-        android:layout_marginTop="16dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/action_playlist"
-            android:textAppearance="@style/TextAppearance.AppCompat.Title" />
-
-        <ImageButton
-            android:id="@+id/shuffleBtn"
-            style="?buttonBarStyle"
-            android:background="?selectableItemBackground"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:paddingHorizontal="8dp"
-            android:src="@drawable/ic_shuffle_24dp" />
-
-        <ImageButton
-            android:id="@+id/repeatBtn"
-            style="?buttonBarStyle"
-            android:background="?selectableItemBackground"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:paddingHorizontal="8dp"
-            android:src="@drawable/ic_repeat_24dp" />
-
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:paddingVertical="12dp">
+    <LinearLayout style="@style/PlaybackMenuRow"
+        android:paddingStart="24dp" android:paddingEnd="8dp" android:paddingBottom="10dp">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView style="@style/PlaybackMenuTitle" android:layout_width="match_parent"
+                android:layout_weight="0" android:text="@string/action_playlist"/>
+            <TextView android:id="@+id/progress" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                android:textAppearance="?attr/textAppearanceLabelMedium"
+                android:textColor="?attr/colorPrimary" tools:text="第 3 项，共 12 项"/>
+        </LinearLayout>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/shuffleBtn" style="@style/PlaybackMenuIcon"
+            app:icon="@drawable/ic_shuffle_24dp" android:contentDescription="@string/queue_shuffle_off"/>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/repeatBtn" style="@style/PlaybackMenuIcon"
+            app:icon="@drawable/ic_repeat_24dp" android:contentDescription="@string/queue_repeat_off"/>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/closeBtn" style="@style/PlaybackMenuIcon"
+            app:icon="@drawable/fg_close" android:contentDescription="@string/playback_close"/>
     </LinearLayout>
-
     <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/list"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:padding="8dp"
-        app:layoutManager="LinearLayoutManager"
-        tools:listitem="@layout/dialog_playlist_item">
-
-    </androidx.recyclerview.widget.RecyclerView>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="?android:attr/listDivider" />
-
-    <TableRow
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <Button
-            android:id="@+id/fileBtn"
-            style="@style/Widget.AppCompat.Button.Borderless.Colored"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/action_pick_file" />
-
-        <Button
-            android:id="@+id/urlBtn"
-            style="@style/Widget.AppCompat.Button.Borderless.Colored"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/action_open_url" />
-
-    </TableRow>
-
+        android:id="@+id/list" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_weight="1" android:paddingHorizontal="12dp" android:clipToPadding="false"
+        android:scrollbars="vertical" app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+        tools:listitem="@layout/dialog_playlist_item"/>
+    <com.google.android.material.divider.MaterialDivider android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginVertical="8dp"
+        android:layout_marginHorizontal="20dp"/>
+    <LinearLayout style="@style/PlaybackMenuRow" android:paddingHorizontal="12dp">
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/fileBtn" style="@style/PlaybackMenuTile"
+            android:text="@string/queue_add_file" app:icon="@drawable/ic_folder_white_48dp"/>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/urlBtn" style="@style/PlaybackMenuTile"
+            android:text="@string/queue_add_url" app:icon="@drawable/fg_link"/>
+    </LinearLayout>
 </LinearLayout>

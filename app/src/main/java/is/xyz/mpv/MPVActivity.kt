@@ -8,6 +8,9 @@ import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.app.ForegroundServiceStartNotAllowedException
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.view.ContextThemeWrapper
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.BroadcastReceiver
@@ -292,7 +295,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         binding = PlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
         if (getDefaultSharedPreferences(this).getBoolean("material_you_theming", true) &&
-            com.google.android.material.color.DynamicColors.isDynamicColorAvailable()) {
+            DynamicColors.isDynamicColorAvailable()) {
             val accent = getColor(android.R.color.system_accent1_200)
             binding.playbackSeekbar.progressTintList = ColorStateList.valueOf(accent)
             binding.playbackSeekbar.thumbTintList = ColorStateList.valueOf(accent)
@@ -706,6 +709,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private var lockedUI = false
 
+    // Scope Material 3 to the dialog, keeping the video surface and overlay controls unchanged.
+    private fun playerDialog(): MaterialAlertDialogBuilder {
+        val base = ContextThemeWrapper(this, R.style.FrameGenTheme)
+        val monet = getDefaultSharedPreferences(this).getBoolean("material_you_theming", true)
+        return MaterialAlertDialogBuilder(if (monet) DynamicColors.wrapContextIfAvailable(base) else base)
+    }
+
     private fun pauseForDialog(): StateRestoreCallback {
         gestures.cancel()
         val useKeepOpen = when (noUIPauseMode) {
@@ -1005,7 +1015,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
 
         val restore = pauseForDialog()
-        with (AlertDialog.Builder(this)) {
+        with (playerDialog()) {
             setMessage(getString(R.string.exit_warning_playlist, notYetPlayed))
             setPositiveButton(R.string.dialog_yes) { dialog, _ ->
                 dialog.dismiss()
@@ -1240,7 +1250,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val selectedIndex = tracks.indexOfFirst { it.mpvId == selectedMpvId }
         val restore = pauseForDialog()
 
-        with (AlertDialog.Builder(this)) {
+        with (playerDialog()) {
             setSingleChoiceItems(tracks.map { it.name }.toTypedArray(), selectedIndex) { dialog, item ->
                 val trackId = tracks[item].mpvId
 
@@ -1268,7 +1278,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             trackSwitchNotification { TrackData(it.mpvId, SubTrackDialog.TRACK_TYPE) }
         }
 
-        dialog = with (AlertDialog.Builder(this)) {
+        dialog = with (playerDialog()) {
             val inflater = LayoutInflater.from(context)
             setView(impl.buildView(inflater))
             setOnDismissListener { restore() }
@@ -1278,8 +1288,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun openPlaylistMenu(restore: StateRestoreCallback) {
-        val impl = PlaylistDialog(player)
         lateinit var dialog: AlertDialog
+        val impl = PlaylistDialog(player) { dialog.dismiss() }
 
         impl.listeners = object : PlaylistDialog.Listeners {
             private fun openFilePicker(skip: Int) {
@@ -1294,7 +1304,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             override fun pickFile() = openFilePicker(FilePickerActivity.FILE_PICKER)
 
             override fun openUrl() {
-                val helper = Utils.OpenUrlDialog(this@MPVActivity)
+                val helper = Utils.OpenUrlDialog(this@MPVActivity, playerDialog())
                 with (helper) {
                     builder.setPositiveButton(R.string.dialog_ok) { _, _ ->
                         MPVLib.command(arrayOf("loadfile", helper.text, "append"))
@@ -1311,7 +1321,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             }
         }
 
-        dialog = with (AlertDialog.Builder(this)) {
+        dialog = with (playerDialog()) {
             val inflater = LayoutInflater.from(context)
             setView(impl.buildView(inflater))
             setOnDismissListener { restore() }
@@ -1330,7 +1340,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         )
         val hwdecActive = player.hwdecActive
         val selectedIndex = items.indexOfFirst { it.second == hwdecActive }
-        with (AlertDialog.Builder(this)) {
+        with (playerDialog()) {
             setTitle("选择视频解码方式")
             setSingleChoiceItems(items.map { it.first }.toTypedArray(), selectedIndex ) { dialog, idx ->
                 MPVLib.setPropertyString("hwdec", items[idx].second)
@@ -1451,12 +1461,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         val estimated = player.estimatedVfFps?.takeIf { it.isFinite() && it > 0 }?.roundToInt()
         val refresh = player.display?.refreshRate?.roundToInt()
-        val header = FrameRateHeaderBinding.inflate(layoutInflater)
+        val builder = playerDialog()
+        val header = FrameRateHeaderBinding.inflate(LayoutInflater.from(builder.context))
         header.status.text = status
         header.details.text = listOfNotNull(estimated?.let { "预计输出 $it 帧/秒" },
             refresh?.let { "屏幕 $it Hz" }).joinToString(" · ")
         header.details.isVisible = header.details.text.isNotEmpty()
-        AlertDialog.Builder(this).setCustomTitle(header.root)
+        builder.setCustomTitle(header.root)
             .setSingleChoiceItems(choices.toTypedArray(), FrameGen.multiplier(this) - 1) { d, index ->
                 getDefaultSharedPreferences(this).edit().putInt(FrameGen.MULT, index + 1).apply()
                 updateVfi()
@@ -1499,7 +1510,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             restoreState: StateRestoreCallback) {
         lateinit var dialog: AlertDialog
 
-        val builder = AlertDialog.Builder(this)
+        val builder = playerDialog()
         val dialogView = LayoutInflater.from(builder.context).inflate(layoutRes, null)
 
         for (button in buttons) {
@@ -1520,7 +1531,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             return
         }
 
-        Utils.handleInsetsAsPadding(dialogView)
+        dialogView.findViewById<android.widget.TextView>(R.id.menuTitle).setText(
+            if (layoutRes == R.layout.dialog_top_menu) R.string.playback_settings_title
+            else R.string.advanced_settings_title)
+        dialogView.findViewById<View>(R.id.closeBtn).setOnClickListener { dialog.cancel() }
 
         with (builder) {
             setView(dialogView)
@@ -1583,7 +1597,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                             getString(R.string.ui_chapter_fallback, it.index+1, timecode)
                     }.toTypedArray()
                     val selectedIndex = MPVLib.getPropertyInt("chapter") ?: 0
-                    with (AlertDialog.Builder(this)) {
+                    with (playerDialog()) {
                         setSingleChoiceItems(chapterArray, selectedIndex) { dialog, item ->
                             MPVLib.setPropertyInt("chapter", chapters[item].index)
                             dialog.dismiss()
@@ -1619,7 +1633,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         picker: PickerDialog, @StringRes titleRes: Int, property: String,
         restoreState: StateRestoreCallback
     ) {
-        val dialog = with(AlertDialog.Builder(this)) {
+        val dialog = with(playerDialog()) {
             setTitle(titleRes)
             val inflater = LayoutInflater.from(context)
             setView(picker.buildView(inflater))
@@ -1655,7 +1669,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 },
                 MenuItem(R.id.aspectBtn) {
                     val ratios = resources.getStringArray(R.array.aspect_ratios)
-                    with (AlertDialog.Builder(this)) {
+                    with (playerDialog()) {
                         setItems(R.array.aspect_ratio_names) { dialog, item ->
                             if (ratios[item] == "panscan") {
                                 MPVLib.setPropertyString("video-aspect-override", "-1")
@@ -1699,7 +1713,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         })
         buttons.add(MenuItem(R.id.subDelayBtn) {
             val picker = SubDelayDialog(-600.0, 600.0)
-            val dialog = with(AlertDialog.Builder(this)) {
+            val dialog = with(playerDialog()) {
                 setTitle(R.string.sub_delay)
                 val inflater = LayoutInflater.from(context)
                 setView(picker.buildView(inflater))

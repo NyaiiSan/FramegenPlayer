@@ -432,8 +432,7 @@ internal object Utils {
         }
     }
 
-    class OpenUrlDialog(context: Context) {
-        val builder = AlertDialog.Builder(context)
+    class OpenUrlDialog(context: Context, val builder: AlertDialog.Builder = AlertDialog.Builder(context)) {
         private val editText = EditText(builder.context)
         private lateinit var dialog: AlertDialog
 
