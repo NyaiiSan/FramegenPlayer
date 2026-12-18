@@ -30,6 +30,25 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Validate and restore pinned release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing repository secret: $name" >&2
+              exit 1
+            fi
+          done
+          install -d -m 700 "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/framegen-release.keystore"
+          chmod 600 "$RUNNER_TEMP/signing/framegen-release.keystore"
+          test -s "$RUNNER_TEMP/signing/framegen-release.keystore"
+          echo "Pinned release signing key restored."
       - name: Prepare Android SDK and NDK
         run: bash ci/android-sdk.sh
       - name: Install native build dependencies
@@ -49,12 +68,21 @@ jobs:
         run: bash ci/lsfg.sh
       - name: Compile ANVIL-S INT8 for selected Snapdragon devices
         run: bash ci/prepare.sh
-      - name: Build mpv with ANVIL and verify signed debug APK
+      - name: Build mpv with ANVIL and sign APK with pinned key
+        env:
+          REQUIRE_RELEASE_SIGNING: "1"
+          ANDROID_KEYSTORE: ${{ runner.temp }}/signing/framegen-release.keystore
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: bash ci/build.sh
-      - name: Save APK and checksum
+      - name: Save signed APK, certificate fingerprint and checksum
         uses: actions/upload-artifact@v7
         with:
           name: FrameGen-${{ inputs.target }}-${{ github.run_number }}
           path: build/out/
           if-no-files-found: error
           retention-days: 7
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing"
