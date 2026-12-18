@@ -35,7 +35,7 @@ class PreferenceActivity : AppCompatActivity(),
         enableEdgeToEdge()
 
         val frameLayout = FrameLayout(this).apply {
-            id = R.id.main
+            id = R.id.settings_container
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
@@ -52,7 +52,7 @@ class PreferenceActivity : AppCompatActivity(),
             supportActionBar?.subtitle = savedInstanceState.getCharSequence("subtitle")
         } else {
             supportFragmentManager.beginTransaction()
-                .replace(R.id.main, SettingsFragment())
+                .replace(R.id.settings_container, SettingsFragment())
                 .commit()
         }
     }
@@ -96,7 +96,7 @@ class PreferenceActivity : AppCompatActivity(),
             classLoader, pref.fragment ?: return false
         ).apply { arguments = pref.extras }
 
-        supportFragmentManager.beginTransaction().replace(R.id.main, fragment).addToBackStack(null)
+        supportFragmentManager.beginTransaction().replace(R.id.settings_container, fragment).addToBackStack(null)
             .commit()
 
         supportActionBar?.subtitle = pref.title
