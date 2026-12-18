@@ -3,18 +3,41 @@ package `is`.xyz.mpv
 import kotlin.math.roundToInt
 
 internal class TapSeries {
+    companion object { const val INTERVAL_MS = 300L }
+    data class Action(val change: PropertyChange, val amount: Int = 0)
+
     private var last = 0L
     private var side = 0
     private var count = 0
 
     fun clear() { count = 0 }
 
-    // Count from the preceding release, not from the first tap in the burst.
-    fun tap(zone: Int, time: Long): Int {
-        count = if (count > 0 && side == zone && time - last in 0..300) count + 1 else 1
+    // A null result defers the action until the next tap or the end of the burst.
+    fun tap(zone: Int, time: Long, mode: PropertyChange?): Action? {
+        if (mode == null) {
+            clear()
+            return Action(PropertyChange.ToggleControls)
+        }
+        count = if (count > 0 && side == zone && time - last in 0..INTERVAL_MS) count + 1 else 1
         side = zone
         last = time
-        return count - 1
+        if (count == 1) return null
+        if (mode == PropertyChange.SeekFixed && zone != 0) {
+            // Don't pause and resume speculatively. Only a completed double tap pauses.
+            return if (count == 2) null else Action(PropertyChange.SeekFixed, zone * (count - 2))
+        }
+        clear()
+        return if (mode == PropertyChange.Custom) Action(mode, zone) else Action(PropertyChange.PlayPause)
+    }
+
+    fun finish(): Action? {
+        val action = when (count) {
+            1 -> Action(PropertyChange.ToggleControls)
+            2 -> Action(PropertyChange.PlayPause)
+            else -> null
+        }
+        clear()
+        return action
     }
 
     fun position(anchor: Double, steps: Int, duration: Double): Double {

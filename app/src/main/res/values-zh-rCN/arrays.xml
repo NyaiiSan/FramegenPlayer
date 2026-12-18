@@ -33,8 +33,13 @@
 
     <string-array name="tap_gestures_entries">
         <item>无</item>
-        <item>定位</item>
+        <item>双击暂停或继续，第三下起每次跳转 10 秒</item>
         <item>播放/暂停</item>
-        <item>Custom</item> <!-- TODO -->
+        <item>自定义</item>
+    </string-array>
+    <string-array name="center_tap_entries">
+        <item>无</item>
+        <item>播放/暂停</item>
+        <item>自定义</item>
     </string-array>
 </resources>

@@ -114,11 +114,11 @@
 
     <string name="pref_gesture_vert_right_title">垂直拖拽（右边）</string>
 
-    <string name="pref_gesture_tap_left_title">双击（左）</string>
+    <string name="pref_gesture_tap_left_title">左侧连点</string>
 
     <string name="pref_gesture_tap_center_title">双击（中）</string>
 
-    <string name="pref_gesture_tap_right_title">双击（右）</string>
+    <string name="pref_gesture_tap_right_title">右侧连点</string>
 
     <string name="pref_header_video">视频</string>
 

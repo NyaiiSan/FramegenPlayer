@@ -1,6 +1,7 @@
 package `is`.xyz.mpv
 
 import `is`.xyz.mpv.databinding.PlayerBinding
+import `is`.xyz.mpv.databinding.FrameRateHeaderBinding
 import `is`.xyz.mpv.MPVLib.MpvEvent
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -202,7 +203,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             cycleAudioBtn.setOnClickListener { cycleAudio() }
             cycleSubsBtn.setOnClickListener { cycleSub() }
             playBtn.setOnClickListener { player.cyclePause() }
-            cycleDecoderBtn.setOnClickListener { player.cycleHwdec() }
+            cycleDecoderBtn.setOnClickListener { pickDecoder() }
             cycleSpeedBtn.setOnClickListener { cycleSpeed() }
             toggleVfiBtn.setOnClickListener { toggleVfi() }
             topLockBtn.setOnClickListener { lockUI() }
@@ -229,16 +230,19 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             if (lockedUI) false else gestures.onTouchEvent(e)
         }
 
+        val basePadding = binding.controls.paddingBottom
         ViewCompat.setOnApplyWindowInsetsListener(binding.outside) { _, windowInsets ->
-            // guidance: https://medium.com/androiddevelopers/gesture-navigation-handling-visual-overlaps-4aed565c134c
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val insets2 = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            // Tappable system buttons need space. A transient gesture handle does not.
+            val safe = windowInsets.getInsets(WindowInsetsCompat.Type.tappableElement() or
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar())
             binding.outside.updateLayoutParams<MarginLayoutParams> {
-                // avoid system bars and cutout
-                leftMargin = Math.max(insets.left, insets2.left)
-                topMargin = Math.max(insets.top, insets2.top)
-                bottomMargin = Math.max(insets.bottom, insets2.bottom)
-                rightMargin = Math.max(insets.right, insets2.right)
+                leftMargin = safe.left
+                topMargin = safe.top
+                rightMargin = safe.right
+            }
+            // Keep the gradient flush with the bottom even with three-button navigation.
+            binding.controls.apply {
+                setPadding(paddingLeft, paddingTop, paddingRight, maxOf(basePadding, safe.bottom))
             }
             WindowInsetsCompat.CONSUMED
         }
@@ -680,6 +684,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var lockedUI = false
 
     private fun pauseForDialog(): StateRestoreCallback {
+        gestures.cancel()
         val useKeepOpen = when (noUIPauseMode) {
             "always" -> true
             "audio-only" -> isPlayingAudioOnly()
@@ -749,8 +754,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             binding.controls.visibility = View.VISIBLE
             binding.topControls.visibility = View.VISIBLE
 
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.show(WindowInsetsCompat.Type.navigationBars())
+            // System bars remain available by swiping from an edge.
+            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         }
 
         // add a new callback to hide the controls once again
@@ -1302,15 +1307,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun pickDecoder() {
         val restore = pauseForDialog()
 
-        val items = mutableListOf(
-            Pair("HW (mediacodec-copy)", "mediacodec-copy"),
-            Pair("SW", "no")
+        val items = listOf(
+            "软件解码（推荐用于补帧）" to "no",
+            "硬件解码（使用设备解码器）" to "mediacodec",
+            "兼容解码（硬件解码异常时试用）" to "mediacodec-copy"
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            items.add(0, Pair("HW+ (mediacodec)", "mediacodec"))
         val hwdecActive = player.hwdecActive
         val selectedIndex = items.indexOfFirst { it.second == hwdecActive }
         with (AlertDialog.Builder(this)) {
+            setTitle("选择视频解码方式")
             setSingleChoiceItems(items.map { it.first }.toTypedArray(), selectedIndex ) { dialog, idx ->
                 MPVLib.setPropertyString("hwdec", items[idx].second)
                 dialog.dismiss()
@@ -1366,11 +1371,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val lsfg = !lsfgFailed && FrameGen.dll(this).isFile &&
             getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false)
         vfiReason = when {
-            !anvilInstalled -> "本机未安装匹配的 NPU 资源"
-            !lsfg && anvilFailed -> "ANVIL 初始化或推理失败"
+            !anvilInstalled -> "缺少适配本机的补帧资源"
+            !lsfg && anvilFailed -> "补帧启动失败，已按原帧率播放"
             !(w == 1920 && h == 1080 || lsfg && w == 1280 && h == 720) ->
-                if (lsfg) "LSFG 仅支持 720p 和 1080p" else "ANVIL 仅支持 1920 × 1080"
-            MPVLib.getPropertyString("video-params/pixelformat") != "yuv420p" -> "需要软解 8 位 YUV420P"
+                if (lsfg) "当前仅支持 1280 × 720 和 1920 × 1080 的视频" else "当前仅支持 1920 × 1080 的视频"
+            MPVLib.getPropertyString("video-params/pixelformat") != "yuv420p" ->
+                if (player.hwdecActive != "no") "请切换到软件解码后再试" else "当前视频的色彩格式不支持补帧"
             MPVLib.getPropertyString("video-params/gamma") in setOf("pq", "hlg") -> "HDR 按原帧率播放"
             fps > 31.0 -> "高帧率视频按原帧率播放"
             else -> ""
@@ -1393,15 +1399,22 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun renderVfi() {
+        val unavailable = activeMult == 1 && vfiReason.isNotEmpty() && FrameGen.multiplier(this) > 1
         binding.toggleVfiBtn.apply {
             isEnabled = true
             text = when {
-                activeMult == 1 -> "VFI"
-                !generating -> "$activeMult×…"
-                else -> "$activeMult×"
+                unavailable -> "补帧不可用"
+                activeMult == 1 -> "补帧 关"
+                !generating -> "补帧 $activeMult×…"
+                else -> "补帧 $activeMult×"
             }
             alpha = if (generating) 1f else 0.75f
-            contentDescription = "补帧倍率 $text"
+            contentDescription = when {
+                unavailable -> "补帧不可用，$vfiReason"
+                activeMult == 1 -> "补帧已关闭，点击选择倍率"
+                !generating -> "正在等待 $activeMult 倍补帧"
+                else -> "已开启 $activeMult 倍补帧"
+            }
         }
     }
 
@@ -1410,19 +1423,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val engine = if (activeLsfg) "LSFG" else "ANVIL"
         val status = when {
             vfiReason.isNotEmpty() -> vfiReason
-            activeMult == 1 -> "原帧率"
-            generating -> "$engine 已输出中间帧"
-            else -> "$engine 等待输出"
+            activeMult == 1 -> "按原帧率播放"
+            generating -> "$activeMult 倍补帧中（$engine）"
+            else -> "正在等待 $activeMult 倍补帧（$engine）"
         }
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
         val choices = (1..4).map {
-            val label = if (it == 1) "关闭" else "$it×"
-            if (fps > 0) "$label     ${(fps * it).roundToInt()} fps 目标" else label
+            val label = if (it == 1) "关闭补帧" else "$it 倍补帧"
+            if (fps <= 0) label else if (it == 1) "$label     原始 ${fps.roundToInt()} 帧/秒"
+            else "$label     目标 ${(fps * it).roundToInt()} 帧/秒"
         }
         val estimated = player.estimatedVfFps?.takeIf { it.isFinite() && it > 0 }?.roundToInt()
         val refresh = player.display?.refreshRate?.roundToInt()
-        val summary = listOfNotNull(estimated?.let { "滤镜约 $it fps" }, refresh?.let { "屏幕 $it Hz" })
-        AlertDialog.Builder(this).setTitle((listOf(status) + summary.joinToString(" · ")).joinToString("\n"))
+        val header = FrameRateHeaderBinding.inflate(layoutInflater)
+        header.status.text = status
+        header.details.text = listOfNotNull(estimated?.let { "预计输出 $it 帧/秒" },
+            refresh?.let { "屏幕 $it Hz" }).joinToString(" · ")
+        header.details.isVisible = header.details.text.isNotEmpty()
+        AlertDialog.Builder(this).setCustomTitle(header.root)
             .setSingleChoiceItems(choices.toTypedArray(), FrameGen.multiplier(this) - 1) { d, index ->
                 getDefaultSharedPreferences(this).edit().putInt(FrameGen.MULT, index + 1).apply()
                 updateVfi()
@@ -1797,11 +1815,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun updateDecoderButton() {
-        binding.cycleDecoderBtn.text = when (player.hwdecActive) {
-            "mediacodec" -> "HW+"
-            "no" -> "SW"
-            else -> "HW"
+        val label = when (player.hwdecActive) {
+            "no" -> "软件解码"
+            "mediacodec-copy" -> "兼容解码"
+            else -> "硬件解码"
         }
+        binding.cycleDecoderBtn.text = label
+        binding.cycleDecoderBtn.contentDescription = "当前为$label，点击选择解码方式"
     }
 
     private fun updateSpeedButton() {

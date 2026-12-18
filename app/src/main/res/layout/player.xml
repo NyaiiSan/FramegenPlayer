@@ -51,7 +51,9 @@
                     android:contentDescription="下一集" app:srcCompat="@drawable/ic_skip_next_black_24dp"/>
                 <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
                 <Button android:id="@+id/toggleVfiBtn" style="@style/PlayerChip"
-                    android:layout_width="68dp" android:contentDescription="补帧倍率" android:text="VFI"/>
+                    android:layout_width="76dp" android:paddingHorizontal="4dp"
+                    app:autoSizeTextType="uniform" app:autoSizeMinTextSize="11sp" app:autoSizeMaxTextSize="14sp"
+                    android:contentDescription="补帧倍率" android:text="补帧 关"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/controls_seekbar_group" android:layout_width="match_parent"
                 android:layout_height="48dp" android:gravity="center_vertical" android:layoutDirection="ltr">

@@ -46,7 +46,9 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
 
     val series = TapSeries()
     private val handler = Handler(Looper.getMainLooper())
-    private val single = Runnable { sendPropertyChange(PropertyChange.ToggleControls, 0f) }
+    private val settleTaps = Runnable {
+        series.finish()?.let { sendPropertyChange(it.change, it.amount.toFloat()) }
+    }
     private val hold = Runnable {
         if (state == State.Down && !moved) {
             series.clear()
@@ -96,9 +98,6 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
         // for tap gestures this is the distance that must *not* be moved for it to trigger
         private const val TRIGGER_RATE = 30
 
-        // maximum duration between taps (ms) for a double tap to count
-        private const val TAP_DURATION = 300L
-
         // full sweep from left side to right side is 2:30
         private const val CONTROL_SEEK_MAX = 150f
 
@@ -115,7 +114,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
     }
 
     private fun processTap(e: MotionEvent) {
-        if (moved || e.eventTime - e.downTime >= TAP_DURATION) {
+        if (moved || e.eventTime - e.downTime >= TapSeries.INTERVAL_MS) {
             series.clear()
             return
         }
@@ -129,19 +128,11 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
             1 -> tapGestureRight
             else -> tapGestureCenter
         }
-        if (action == null) {
-            series.clear()
-            single.run()
-            return
-        }
-        val steps = series.tap(zone, e.eventTime)
-        when {
-            steps == 0 -> handler.postDelayed(single, TAP_DURATION)
-            action == PropertyChange.SeekFixed -> sendPropertyChange(action, (zone * steps).toFloat())
-            else -> {
-                series.clear()
-                sendPropertyChange(action, zone.toFloat())
-            }
+        val result = series.tap(zone, e.eventTime, action)
+        if (result == null) {
+            handler.postAtTime(settleTaps, e.eventTime + TapSeries.INTERVAL_MS)
+        } else {
+            sendPropertyChange(result.change, result.amount.toFloat())
         }
     }
 
@@ -230,7 +221,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
             MotionEvent.ACTION_DOWN -> {
                 if (e.y < height * DEADZONE / 100 || e.y > height * (100 - DEADZONE) / 100)
                     return false
-                handler.removeCallbacks(single)
+                handler.removeCallbacks(settleTaps)
                 initialPos.set(point)
                 lastPos.set(point)
                 moved = false
@@ -254,7 +245,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
 
     fun cancel() {
         handler.removeCallbacks(hold)
-        handler.removeCallbacks(single)
+        handler.removeCallbacks(settleTaps)
         series.clear()
         val last = state
         state = State.Up

@@ -48,8 +48,8 @@
         app:iconSpaceReserved="false"
         android:key="gesture_tap_center"
         android:summary="%s"
-        android:entries="@array/tap_gestures_entries"
-        android:entryValues="@array/tap_gestures_values"
+        android:entries="@array/center_tap_entries"
+        android:entryValues="@array/center_tap_values"
         android:title="@string/pref_gesture_tap_center_title" />
 
     <ListPreference

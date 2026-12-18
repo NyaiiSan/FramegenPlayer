@@ -4,20 +4,53 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackToolsTest {
-    @Test fun everyTapAfterFirstAddsTenSeconds() {
+    @Test fun onlyCompletedDoubleTapTogglesPlayback() {
+        val taps = TapSeries()
+        for (zone in -1..1) {
+            val mode = if (zone == 0) PropertyChange.PlayPause else PropertyChange.SeekFixed
+            assertNull(taps.tap(zone, 0, mode))
+            assertEquals(TapSeries.Action(PropertyChange.ToggleControls), taps.finish())
+            assertNull(taps.tap(zone, 1000, mode))
+            val second = taps.tap(zone, 1180, mode)
+            if (zone != 0) assertNull(second)
+            assertEquals(TapSeries.Action(PropertyChange.PlayPause), second ?: taps.finish())
+            assertNull(taps.finish())
+        }
+    }
+
+    @Test fun thirdAndLaterTapsSeekWithoutChangingPlayback() {
         val taps = TapSeries()
         for (side in listOf(-1, 1)) {
-            taps.clear()
-            for (i in 0..5) {
-                val steps = taps.tap(side, 1000L + i * 240L)
-                assertEquals(i, steps)
-                assertEquals(100.0 + side * i * 10, taps.position(100.0, side * steps, 200.0), 0.01)
+            assertNull(taps.tap(side, 0, PropertyChange.SeekFixed))
+            assertNull(taps.tap(side, 240, PropertyChange.SeekFixed))
+            for (i in 1..5) {
+                val result = taps.tap(side, (i + 1) * 240L, PropertyChange.SeekFixed)
+                assertEquals(TapSeries.Action(PropertyChange.SeekFixed, side * i), result)
+                assertEquals(100.0 + side * i * 10, taps.position(100.0, result!!.amount, 200.0), 0.01)
             }
+            assertNull(taps.finish())
         }
-        assertEquals(0, taps.tap(-1, 2300))
-        assertEquals(0, taps.tap(-1, 2650))
         assertEquals(0.0, taps.position(4.0, -1, 35.0), 0.0)
         assertEquals(35.0, taps.position(30.0, 2, 35.0), 0.0)
+    }
+
+    @Test fun interruptedSeriesDoesNotLeavePendingPauseOrSeek() {
+        val taps = TapSeries()
+        val mode = PropertyChange.SeekFixed
+        assertNull(taps.tap(1, 0, mode))
+        assertNull(taps.tap(1, 160, mode))
+        assertNull(taps.tap(-1, 320, mode))
+        assertEquals(TapSeries.Action(PropertyChange.ToggleControls), taps.finish())
+        assertNull(taps.tap(-1, 1000, mode))
+        assertNull(taps.tap(-1, 1160, mode))
+        assertNull(taps.tap(-1, 1461, mode))
+        assertEquals(TapSeries.Action(PropertyChange.ToggleControls), taps.finish())
+        assertNull(taps.tap(1, 2000, mode))
+        assertNull(taps.tap(1, 2100, mode))
+        taps.clear()
+        assertNull(taps.finish())
+        assertNull(taps.tap(-1, 2300, PropertyChange.Custom))
+        assertEquals(TapSeries.Action(PropertyChange.Custom, -1), taps.tap(-1, 2400, PropertyChange.Custom))
     }
 
     @Test fun countersUseElapsedTimeAndLabelFallback() {

@@ -146,9 +146,19 @@
 
     <string-array name="tap_gestures_entries">
         <item>None</item>
-        <item>Seek</item>
+        <item>Double tap to play/pause, then seek 10 seconds per extra tap</item>
         <item>Play/Pause</item>
         <item>Custom</item>
+    </string-array>
+    <string-array name="center_tap_entries">
+        <item>None</item>
+        <item>Play/Pause</item>
+        <item>Custom</item>
+    </string-array>
+    <string-array name="center_tap_values" translatable="false">
+        <item>none</item>
+        <item>playpause</item>
+        <item>custom</item>
     </string-array>
     <string-array name="tap_gestures_values" translatable="false">
         <item>none</item>
