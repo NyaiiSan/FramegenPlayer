@@ -31,13 +31,20 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var dialog: AlertDialog? = null
-    private var generation = 0
+    @Volatile private var generation = 0
     private val ui get() = FragmentMainScreenBinding.bind(requireView())
     private val prefs get() = PreferenceManager.getDefaultSharedPreferences(requireContext())
     private val store by lazy { Favorites(requireContext().applicationContext) }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) startActivity(Intent(requireContext(), MPVActivity::class.java)
             .setAction(Intent.ACTION_VIEW).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+
+    private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val app = requireContext().applicationContext
+            scanDirectory { check -> DirectoryQueue.local(app, uri, check) }
+        }
     }
 
     private val dllPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -63,11 +70,12 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         screen.device.text = if (arch == null) "此安装包未包含本机的 NPU 型号，请检查构建选项"
             else "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}"
         screen.local.setOnClickListener { picker.launch(arrayOf("video/*")) }
+        screen.folder.setOnClickListener { folderPicker.launch(null) }
         screen.smb.setOnClickListener { connect(true) }
         screen.webdav.setOnClickListener { connect(false) }
         screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
         screen.engine.setOnClickListener { selectEngine() }
-        listOf(screen.local, screen.smb, screen.webdav, screen.engine).forEach { it.isEnabled = arch != null }
+        listOf(screen.local, screen.folder, screen.smb, screen.webdav, screen.engine).forEach { it.isEnabled = arch != null }
         screen.rates.addOnButtonCheckedListener { group, id, checked ->
             if (checked) prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
         }
@@ -208,7 +216,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             box.addView(field)
             return edit
         }
-        val address = input(if (smb) "smb://主机/共享名" else "https://主机/dav/",
+        val address = input(if (smb) "smb://主机/共享名" else "WebDAV 地址（HTTPS 或局域网 HTTP）",
             old?.url.orEmpty(), InputType.TYPE_TEXT_VARIATION_URI)
         val user = input(if (smb) "用户名或 域\\用户名（可选）" else "用户名（可选）", old?.user.orEmpty())
         val password = input(if (old == null) "密码" else "密码（地址和账户不变时留空沿用）",
@@ -234,11 +242,61 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     if (old != null && old.url == url && old.user == login) old.password else ""
                 }
                 password.text?.clear()
-                val share = Share(smb, url, login, secret, label.text.toString().trim(),
-                    old?.id ?: java.util.UUID.randomUUID().toString(),
-                    if (old != null && old.url == url) old.path else emptyList())
-                browse(share, share.path, save = save.isChecked)
+                val plain = !smb && url.startsWith("http:", ignoreCase = true) &&
+                    (login.isNotEmpty() || secret.isNotEmpty())
+                fun start() {
+                    val share = Share(smb, url, login, secret, label.text.toString().trim(),
+                        old?.id ?: java.util.UUID.randomUUID().toString(),
+                        if (old != null && old.url == url) old.path else emptyList(), plain)
+                    browse(share, share.path, save = save.isChecked)
+                }
+                if (!plain) start() else {
+                    dialog = MaterialAlertDialogBuilder(ctx).setTitle("允许局域网 HTTP 认证？")
+                        .setMessage("账号、密码和视频将以明文传输，局域网内可能被窃听或篡改。仅在可信网络连接自己的设备。收藏后将记住此选择。")
+                        .setNegativeButton("取消", null).setPositiveButton("允许连接") { _, _ -> start() }.show()
+                }
             }.show()
+    }
+
+    private fun scanDirectory(scan: (() -> Unit) -> DirectoryQueue.Scan) {
+        val ctx = requireContext()
+        val app = ctx.applicationContext
+        val request = ++generation
+        dialog = MaterialAlertDialogBuilder(ctx).setTitle("扫描视频")
+            .setMessage("正在读取当前目录和子目录…")
+            .setNegativeButton("取消") { _, _ -> generation++ }
+            .setOnCancelListener { generation++ }.show()
+        worker.execute {
+            val check = {
+                if (request != generation || Thread.currentThread().isInterrupted)
+                    throw java.util.concurrent.CancellationException()
+            }
+            val result = runCatching {
+                val videos = scan(check)
+                check()
+                val token = if (videos.items.isEmpty()) null else DirectoryQueue.prepare(app, videos, check)
+                Triple(token, videos.items.size, videos.unreadable)
+            }.getOrNull()
+            main.post {
+                if (request != generation || view == null) {
+                    result?.first?.let(DirectoryQueue::discard)
+                    return@post
+                }
+                dialog?.dismiss()
+                dialog = null
+                val token = result?.first
+                when {
+                    result == null -> toast("扫描失败，请检查目录权限和网络")
+                    token == null && result.third > 0 -> toast("未找到可播放视频，部分目录无法读取")
+                    token == null -> toast("目录中没有视频")
+                    else -> {
+                        val warning = if (result.third == 0) "" else "，有 ${result.third} 个目录未完整读取"
+                        toast("已添加 ${result.second} 个视频$warning")
+                        DirectoryQueue.launch(ctx, token)
+                    }
+                }
+            }
+        }
     }
 
     private fun browse(share: Share, path: List<String>, directory: Boolean = true, save: Boolean = false) {
@@ -291,14 +349,19 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                             dialog = MaterialAlertDialogBuilder(ctx).setTitle("收藏此目录？")
                                 .setMessage("将在本机加密保存此路径和连接凭据。")
                                 .setNegativeButton("取消", null).setPositiveButton("收藏") { _, _ ->
-                                    saveFavorite(Share(share.smb, share.url, share.user, share.password, path = path))
+                                    saveFavorite(Share(share.smb, share.url, share.user, share.password,
+                                        path = path, allowLanHttp = share.allowLanHttp))
                                 }.show()
                         }
                     }
                     if (names.isEmpty()) builder.setMessage("文件夹为空")
-                    else builder.setItems(names.toTypedArray()) { _, index ->
-                        val entry = entries[index]
-                        browse(share, path + entry.name, entry.directory)
+                    else builder.setItems((listOf("▶  播放整个目录（含子目录）") + names).toTypedArray()) { _, index ->
+                        if (index == 0) {
+                            scanDirectory { check -> DirectoryQueue.network(app, share, path, check) }
+                        } else {
+                            val entry = entries[index - 1]
+                            browse(share, path + entry.name, entry.directory)
+                        }
                     }
                     dialog = builder.show()
                 }

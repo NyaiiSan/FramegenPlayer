@@ -12,6 +12,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class NetworkSourceTest {
+    @Test public void httpAuthNeedsConsentAndStaysOnLan() throws Exception {
+        for (String ip : List.of("10.0.0.21", "172.31.22.3", "192.168.1.9", "fd00::15", "fe80::a"))
+            assertTrue(WebDavSource.localAddress(java.net.InetAddress.getByName(ip)));
+        for (String ip : List.of("172.32.1.2", "192.0.2.20", "2001:db8::3"))
+            assertFalse(WebDavSource.localAddress(java.net.InetAddress.getByName(ip)));
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(207)
+                    .setBody("<multistatus xmlns='DAV:'/>"));
+            server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "/another"));
+            String root = server.url("/dav/").toString();
+            assertThrows(IllegalArgumentException.class, () -> new WebDavSource(root, "user", "pw"));
+            try (WebDavSource source = new WebDavSource(root, "user", "pw", true)) {
+                assertTrue(source.list(List.of()).isEmpty());
+                assertEquals(okhttp3.Credentials.basic("user", "pw"),
+                        server.takeRequest().getHeader("Authorization"));
+                assertThrows(IOException.class, () -> source.list(List.of()));
+                assertEquals(2, server.getRequestCount());
+            }
+        }
+    }
     @Test public void seeksPastFourGiBAndHandlesShortReads() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         long end = (1L << 33) + 5;

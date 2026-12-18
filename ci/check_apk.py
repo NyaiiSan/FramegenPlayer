@@ -22,7 +22,10 @@ def check(file):
             if apk.getinfo(name).file_size == 0:
                 raise ValueError(f"Empty file: {name}")
         mpv = apk.read(native + "libmpv.so")
-        for marker in (b"ANVIL VFI", b"LSFG Tier 2"):
+        if b"fgvideo" not in apk.read(native + "libplayer.so"):
+            raise ValueError("Missing directory stream registration")
+        for marker in (b"ANVIL VFI", b"LSFG Tier 2", b"framegen-stats", b"framegen-fast",
+                       b"eglGetFrameTimestampsANDROID"):
             if marker not in mpv:
                 raise ValueError(f"Missing filter in libmpv: {marker!r}")
         if len({a for a, _ in TARGETS.values()}) > 1 and len({

@@ -50,9 +50,16 @@
                     android:textColor="?attr/colorOnSurfaceVariant"/>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-        <Button android:id="@+id/local" android:layout_width="match_parent"
-            android:layout_height="64dp" android:layout_marginTop="16dp" android:text="打开本地视频"
-            app:icon="@drawable/round_play_arrow_24" app:iconGravity="textStart"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp">
+            <Button android:id="@+id/local" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="60dp" android:layout_marginEnd="6dp" android:text="本地视频"
+                android:paddingHorizontal="8dp" app:icon="@drawable/round_play_arrow_24" app:iconGravity="textStart"/>
+            <Button android:id="@+id/folder" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="60dp" android:layout_marginStart="6dp" android:text="播放目录"
+                android:paddingHorizontal="8dp" app:icon="@drawable/ic_folder_white_48dp"
+                app:iconSize="22dp" app:iconGravity="textStart"/>
+        </LinearLayout>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
             <Button android:id="@+id/smb" style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="0dp" android:layout_weight="1" android:layout_marginEnd="6dp"

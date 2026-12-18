@@ -16,6 +16,7 @@ object MPVLib {
     }
 
     external fun create(appctx: Context)
+    @JvmStatic fun openDirectoryVideo(uri: String): Int = DirectoryQueue.open(uri)
     external fun init()
     external fun destroy()
     external fun attachSurface(surface: Surface)

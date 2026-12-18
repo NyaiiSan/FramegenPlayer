@@ -13,11 +13,11 @@ import javax.crypto.SecretKey
 internal class Share(
     val smb: Boolean, val url: String, val user: String, val password: String,
     val name: String = "", val id: String = UUID.randomUUID().toString(),
-    val path: List<String> = emptyList()
+    val path: List<String> = emptyList(), val allowLanHttp: Boolean = false
 ) {
     val title get() = name.ifBlank { path.lastOrNull() ?: url.substringAfter("://").trimEnd('/') }
     fun open(): NetworkSource = if (smb) SmbSource(url.replace(" ", "%20"), user, password)
-        else WebDavSource(url, user, password)
+        else WebDavSource(url, user, password, allowLanHttp)
 }
 
 // One authenticated, atomic file per favorite. A damaged entry can be deleted

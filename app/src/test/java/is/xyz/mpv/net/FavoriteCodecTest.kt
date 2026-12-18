@@ -13,7 +13,8 @@ class FavoriteCodecTest {
         val key = key()
         for (s in listOf(
             Share(true, "smb://nas/共享", "HOME\\用户", "p@ss 雪", "电影", path = listOf("动作", "2026")),
-            Share(false, "https://nas/dav/", "", "", "WebDAV")
+            Share(false, "https://nas/dav/", "", "", "WebDAV"),
+            Share(false, "http://192.168.1.4/dav/", "user", "pw", allowLanHttp = true)
         )) {
             val bytes = FavoriteCodec.encode(s, key)
             assertFalse(bytes.contentEquals(FavoriteCodec.encode(s, key)))
@@ -26,6 +27,7 @@ class FavoriteCodecTest {
             assertEquals(s.path, restored.path)
             assertEquals(s.name, restored.name)
             assertEquals(s.id, restored.id)
+            assertEquals(s.allowLanHttp, restored.allowLanHttp)
         }
     }
 

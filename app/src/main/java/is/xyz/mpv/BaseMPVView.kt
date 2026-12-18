@@ -55,12 +55,14 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
     protected abstract fun observeProperties()
 
     private var filePath: String? = null
+    private var isDirectoryList = false
 
     /**
      * Set the first file to be played once the player is ready.
      */
-    fun playFile(filePath: String) {
+    fun playFile(filePath: String, playlist: Boolean = false) {
         this.filePath = filePath
+        isDirectoryList = playlist
     }
 
     private var voInUse: String = "gpu"
@@ -87,7 +89,7 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
         MPVLib.setOptionString("force-window", "yes")
 
         if (filePath != null) {
-            MPVLib.command(arrayOf("loadfile", filePath as String))
+            MPVLib.command(arrayOf(if (isDirectoryList) "loadlist" else "loadfile", filePath as String))
             filePath = null
         } else {
             // We disable video output when the context disappears, enable it back

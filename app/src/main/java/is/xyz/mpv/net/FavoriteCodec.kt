@@ -9,7 +9,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal object FavoriteCodec {
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     fun encode(share: Share, key: SecretKey): ByteArray {
         val buffer = ByteArrayOutputStream()
@@ -19,6 +19,7 @@ internal object FavoriteCodec {
             for (s in listOf(share.url, share.user, share.password, share.name)) out.writeUTF(s)
             out.writeInt(share.path.size)
             share.path.forEach(out::writeUTF)
+            out.writeBoolean(share.allowLanHttp)
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -34,9 +35,10 @@ internal object FavoriteCodec {
         cipher.updateAAD(id.toByteArray())
         val plain = cipher.doFinal(bytes, 12, bytes.size - 12)
         return DataInputStream(ByteArrayInputStream(plain)).use { input ->
-            check(input.readUnsignedByte() == VERSION)
+            val version = input.readUnsignedByte()
+            check(version in 1..VERSION)
             Share(input.readBoolean(), input.readUTF(), input.readUTF(), input.readUTF(),
-                input.readUTF(), id, List(input.readInt()) { input.readUTF() })
+                input.readUTF(), id, List(input.readInt()) { input.readUTF() }, version >= 2 && input.readBoolean())
         }
     }
 }

@@ -48,6 +48,7 @@
 #include "video/img_format.h"
 #include "options/m_option.h"
 #include "framegen.h"
+#include "fg_counters.h"
 #include "lsfg_video.h"
 
 // QNN headers (compile-time types only; runtime via dlopen)
@@ -2896,7 +2897,7 @@ static void f_process(struct mp_filter *f)
     p->frame_count++;
     int W = mpi->w, H = mpi->h;
     bool size_ok = (W == 1920 && H == 1080) || (p->lsfg && W == 1280 && H == 720);
-    if (!size_ok || mpi->imgfmt != IMGFMT_420P || mpi->nominal_fps > 31 ||
+    if (atomic_load(&fg_stats.fast) || !size_ok || mpi->imgfmt != IMGFMT_420P || mpi->nominal_fps > 31 ||
         (mpi->fields & MP_IMGFIELD_INTERLACED) ||
         mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
         mpi->params.color.transfer == PL_COLOR_TRC_HLG ||

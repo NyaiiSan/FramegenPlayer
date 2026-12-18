@@ -28,6 +28,7 @@ extern "C" {
 };
 
 JavaVM *g_vm;
+int register_directory_stream(JNIEnv *env, mpv_handle *handle);
 mpv_handle *g_mpv;
 std::atomic<bool> g_event_thread_request_exit(false);
 
@@ -68,6 +69,8 @@ jni_func(void, init) {
 
     if (mpv_initialize(g_mpv) < 0)
         die("mpv init failed");
+    if (register_directory_stream(env, g_mpv) < 0)
+        ALOGE("Failed to register directory streams");
 
     g_event_thread_request_exit = false;
     if (pthread_create(&event_thread_id, NULL, event_thread, NULL) != 0)

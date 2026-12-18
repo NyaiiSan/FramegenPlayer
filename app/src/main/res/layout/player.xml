@@ -1,290 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    xmlns:app="http://schemas.android.com/apk/res-auto">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent">
 
-    <is.xyz.mpv.MPVView
-        android:id="@+id/player"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+    <is.xyz.mpv.MPVView android:id="@+id/player"
+        android:layout_width="match_parent" android:layout_height="match_parent"/>
 
-    <!-- so that insets can be applied as margins -->
-    <RelativeLayout
-        android:id="@+id/outside"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent">
-
-        <LinearLayout
-            android:id="@+id/controls"
-            style="?buttonBarStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_alignParentBottom="true"
-            android:layout_centerHorizontal="true"
-            android:layout_marginLeft="24dp"
-            android:layout_marginTop="60dp"
-            android:layout_marginRight="24dp"
-            android:layout_marginBottom="60dp"
-            android:background="#bf000000"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:id="@+id/controls_title_group"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:visibility="gone"
-                tools:visibility="visible">
-
-                <!-- These two are only used for audio -->
-                <TextView
-                    android:id="@+id/titleTextView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:textColor="@color/tint_normal"
-                    android:textSize="24sp"
-                    android:visibility="gone"
-                    tools:text="Song Title" />
-
-                <TextView
-                    android:id="@+id/minorTitleTextView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:textColor="@color/tint_normal"
-                    android:textSize="14sp"
-                    android:visibility="gone"
-                    tools:text="Artist / Album" />
-
-                <!-- This one for video title display -->
-                <TextView
-                    android:id="@+id/fullTitleTextView"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="middle"
-                    android:gravity="center"
-                    android:singleLine="true"
-                    android:textColor="@color/tint_normal"
-                    android:textSize="16sp"
-                    tools:text="Video Title" />
-
+    <FrameLayout android:id="@+id/outside"
+        android:layout_width="match_parent" android:layout_height="match_parent">
+        <LinearLayout android:id="@+id/top_controls"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="10dp" android:paddingTop="10dp" android:paddingBottom="24dp"
+            android:gravity="center_vertical" android:background="@drawable/player_top">
+            <ImageButton android:id="@+id/backBtn" style="@style/PlayerIcon"
+                android:contentDescription="返回" app:srcCompat="@drawable/fg_back"/>
+            <LinearLayout android:id="@+id/controls_title_group" android:layout_width="0dp"
+                android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical"
+                android:layout_marginEnd="8dp">
+                <TextView android:id="@+id/fullTitleTextView" style="@style/PlayerLabel"/>
+                <TextView android:id="@+id/titleTextView" style="@style/PlayerLabel" android:visibility="gone"/>
+                <TextView android:id="@+id/minorTitleTextView" style="@style/PlayerLabel"
+                    android:textSize="12sp" android:visibility="gone"/>
             </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/controls_seekbar_group"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:layoutDirection="ltr"
-                android:orientation="horizontal"
-                android:weightSum="100">
-
-                <ImageButton
-                    android:id="@+id/prevBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="48dp"
-                    android:minHeight="48dp"
-                    app:srcCompat="@drawable/ic_skip_previous_black_24dp"
-                    app:tint="@color/tint_normal" />
-
-                <TextView
-                    android:id="@+id/playbackPositionTxt"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:padding="8dp"
-                    android:textColor="@android:color/white"
-                    tools:text="00:00" />
-
-                <SeekBar
-                    android:id="@+id/playbackSeekbar"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_gravity="center_vertical"
-                    android:layout_weight="100"
-                    android:minHeight="24dp"
-                    android:progressBackgroundTint="@color/tint_seekbar_bg" />
-
-                <TextView
-                    android:id="@+id/playbackDurationTxt"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:padding="8dp"
-                    android:textColor="@android:color/white"
-                    tools:text="13:37" />
-
-                <ImageButton
-                    android:id="@+id/nextBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="48dp"
-                    android:minHeight="48dp"
-                    app:srcCompat="@drawable/ic_skip_next_black_24dp"
-                    app:tint="@color/tint_normal" />
-
+            <Button android:id="@+id/fpsBtn" style="@style/PlayerChip" android:text="FPS"
+                android:contentDescription="切换帧率调试"/>
+            <ImageButton android:id="@+id/topLockBtn" style="@style/PlayerIcon"
+                android:contentDescription="锁定屏幕" app:srcCompat="@drawable/ic_lock_24dp"/>
+            <ImageButton android:id="@+id/topPiPBtn" style="@style/PlayerIcon"
+                android:contentDescription="画中画" app:srcCompat="@drawable/ic_picture_in_picture_24dp"/>
+            <ImageButton android:id="@+id/topMenuBtn" style="@style/PlayerIcon"
+                android:contentDescription="播放设置" app:srcCompat="@drawable/ic_settings_black_24dp"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/controls" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_gravity="bottom"
+            android:orientation="vertical" android:paddingHorizontal="16dp"
+            android:paddingTop="28dp" android:paddingBottom="10dp" android:background="@drawable/player_bottom">
+            <LinearLayout android:id="@+id/transport" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:gravity="center_vertical" android:layoutDirection="ltr">
+                <Button android:id="@+id/cycleSpeedBtn" style="@style/PlayerChip" android:layout_width="68dp"
+                    android:paddingHorizontal="2dp" android:contentDescription="播放速度"/>
+                <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+                <ImageButton android:id="@+id/prevBtn" style="@style/PlayerIcon"
+                    android:contentDescription="上一集" app:srcCompat="@drawable/ic_skip_previous_black_24dp"/>
+                <ImageButton android:id="@+id/playBtn" style="@style/PlayerIcon"
+                    android:contentDescription="播放或暂停" app:srcCompat="@drawable/round_play_arrow_24"
+                    android:layout_width="56dp" android:layout_height="56dp" android:padding="12dp"
+                    android:background="@drawable/player_play" android:foreground="?attr/selectableItemBackgroundBorderless"
+                    app:tint="#18181D"/>
+                <ImageButton android:id="@+id/nextBtn" style="@style/PlayerIcon"
+                    android:contentDescription="下一集" app:srcCompat="@drawable/ic_skip_next_black_24dp"/>
+                <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+                <Button android:id="@+id/toggleVfiBtn" style="@style/PlayerChip"
+                    android:layout_width="68dp" android:contentDescription="补帧倍率" android:text="VFI"/>
             </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/controls_button_group"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:layoutDirection="ltr"
-                android:gravity="center"
-                android:orientation="horizontal">
-
-                <ImageButton
-                    android:id="@+id/cycleAudioBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    app:srcCompat="@drawable/ic_audiotrack_black_24dp"
-                    app:tint="@color/tint_normal" />
-
-                <ImageButton
-                    android:id="@+id/cycleSubsBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    app:srcCompat="@drawable/ic_subtitles_black_24dp"
-                    app:tint="@color/tint_normal" />
-
-                <ImageButton
-                    android:id="@+id/playBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@android:color/white"
-                    app:tint="@color/tint_normal"
-                    tools:src="@drawable/ic_play_arrow_black_24dp" />
-
-                <Button
-                    android:id="@+id/cycleDecoderBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@android:color/white"
-                    tools:text="HW+" />
-
-                <Button
-                    android:id="@+id/cycleSpeedBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@android:color/white"
-                    tools:text="1.00X" />
-
-                <Button
-                    android:id="@+id/toggleVfiBtn"
-                    style="?buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@android:color/white"
-                    android:minWidth="48dp"
-                    android:paddingHorizontal="4dp"
-                    android:contentDescription="补帧倍率"
-                    android:text="VFI" />
-
+            <LinearLayout android:id="@+id/controls_seekbar_group" android:layout_width="match_parent"
+                android:layout_height="48dp" android:gravity="center_vertical" android:layoutDirection="ltr">
+                <TextView android:id="@+id/playbackPositionTxt" style="@style/PlayerClock"/>
+                <SeekBar android:id="@+id/playbackSeekbar" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="48dp" android:progressBackgroundTint="#66FFFFFF"
+                    android:thumbTint="#FFFFFF" android:progressTint="#FFFFFF" android:contentDescription="播放进度"/>
+                <TextView android:id="@+id/playbackDurationTxt" style="@style/PlayerClock"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/controls_button_group"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+                <ImageButton android:id="@+id/cycleAudioBtn" style="@style/PlayerIcon"
+                    android:contentDescription="音轨" app:srcCompat="@drawable/ic_audiotrack_black_24dp"/>
+                <ImageButton android:id="@+id/cycleSubsBtn" style="@style/PlayerIcon"
+                    android:contentDescription="字幕" app:srcCompat="@drawable/ic_subtitles_black_24dp"/>
+                <Button android:id="@+id/cycleDecoderBtn" style="@style/PlayerChip" android:contentDescription="解码方式"/>
+                <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
+                <Button android:id="@+id/queueBtn" style="@style/PlayerChip" android:text="播放列表"
+                    android:drawableStart="@drawable/fg_list" android:drawablePadding="6dp"/>
             </LinearLayout>
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/statsTextView"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentStart="true"
-            android:layout_alignParentTop="true"
-            android:layout_marginStart="16dp"
-            android:shadowColor="#000000"
-            android:shadowDx="1"
-            android:shadowDy="1"
-            android:shadowRadius="1"
-            android:textColor="#00FF00"
-            android:visibility="gone"
-            tools:text="60 FPS"
-            tools:visibility="visible" />
-
-        <TextView
-            android:id="@+id/gestureTextView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:shadowColor="#000000"
-            android:shadowDx="0"
-            android:shadowDy="0"
-            android:shadowRadius="4"
-            android:textAlignment="center"
-            android:textColor="#ffffff"
-            android:textSize="36sp"
-            android:textStyle="bold"
-            android:visibility="gone"
-            tools:text="[gesture]" />
-
-        <LinearLayout
-            android:id="@+id/top_controls"
-            style="?buttonBarStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_alignParentTop="true"
-            android:layout_alignParentEnd="true"
-            android:alpha="0.5"
-            android:background="#bf000000"
-            android:orientation="horizontal">
-
-            <ImageButton
-                android:id="@+id/topLockBtn"
-                style="?buttonBarButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="40dp"
-                android:minHeight="40dp"
-                android:padding="4dp"
-                app:srcCompat="@drawable/ic_lock_24dp"
-                app:tint="@color/tint_normal" />
-
-            <ImageButton
-                android:id="@+id/topPiPBtn"
-                style="?buttonBarButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="40dp"
-                android:minHeight="40dp"
-                android:padding="4dp"
-                app:srcCompat="@drawable/ic_picture_in_picture_24dp"
-                app:tint="@color/tint_normal" />
-
-            <ImageButton
-                android:id="@+id/topMenuBtn"
-                style="?buttonBarButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="40dp"
-                android:minHeight="40dp"
-                android:padding="4dp"
-                app:srcCompat="@drawable/ic_settings_black_24dp"
-                app:tint="@color/tint_normal" />
-
-        </LinearLayout>
-
-        <!-- mismatching width/height so that the button appears exactly square?! -->
-        <ImageButton
-            android:id="@+id/unlockBtn"
-            android:layout_width="48dp"
-            android:layout_height="52dp"
-            android:layout_alignParentTop="true"
-            android:layout_alignParentEnd="true"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="24dp"
-            android:layout_marginEnd="24dp"
-            android:layout_marginBottom="24dp"
-            android:visibility="gone"
-            app:srcCompat="@drawable/ic_lock_open_24dp" />
-
-    </RelativeLayout>
-
-</RelativeLayout>
+        <TextView android:id="@+id/statsTextView" style="@style/PlayerOverlay"
+            android:layout_marginStart="16dp" android:layout_marginTop="66dp"
+            android:fontFamily="monospace" android:textSize="13sp"/>
+        <TextView android:id="@+id/gestureTextView" style="@style/PlayerOverlay"
+            android:layout_gravity="center" android:textSize="18sp" android:gravity="center"/>
+        <ImageButton android:id="@+id/unlockBtn" style="@style/PlayerIcon"
+            android:contentDescription="解锁" app:srcCompat="@drawable/ic_lock_open_24dp"
+            android:layout_gravity="top|end" android:layout_margin="18dp"
+            android:background="@drawable/player_pill" android:visibility="gone"/>
+    </FrameLayout>
+</FrameLayout>

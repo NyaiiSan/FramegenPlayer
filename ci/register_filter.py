@@ -15,6 +15,68 @@ def insert(path, anchor, line):
     path.write_text(s.replace(anchor, anchor + "\n" + line))
 
 
+def instrument(mpv):
+    decoder = mpv / "filters/f_decoder_wrapper.c"
+    insert(decoder, '#include "osdep/timer.h"', '#include "video/filter/fg_counters.h"')
+    insert(decoder, "        mpi->nominal_fps = p->fps;",
+           "        atomic_fetch_add_explicit(&fg_stats.decoded, 1, memory_order_relaxed);")
+    insert(decoder, "struct priv {", "    unsigned fg_phase;")
+    insert(decoder, "    process_output_frame(p, frame);", """    if (frame.type == MP_FRAME_VIDEO) {
+        if (!atomic_load(&fg_stats.fast)) {
+            p->fg_phase = 0;
+        } else if (p->fg_phase++ % 3) {
+            mp_frame_unref(&frame);
+            mp_filter_internal_mark_progress(p->decf);
+            return;
+        }
+    }""")
+    egl = mpv / "video/out/opengl/context_android.c"
+    insert(egl, '#include "context.h"', '#include "video/filter/fg_display.h"')
+    insert(egl, "    EGLSurface egl_surface;", "    struct fg_display display;")
+    swap = "    eglSwapBuffers(p->egl_display, p->egl_surface);"
+    wrapped = "    fg_swap(&p->display, p->egl_display, p->egl_surface);"
+    text = egl.read_text()
+    if wrapped not in text:
+        if text.count(swap) != 1:
+            raise ValueError("Unexpected EGL swap implementation")
+        egl.write_text(text.replace(swap, wrapped))
+    cmd = mpv / "player/command.c"
+    insert(cmd, '#include "common/common.h"', '#include "video/filter/fg_counters.h"')
+    insert(cmd, '    {"frame-drop-count", mp_property_frame_drop_vo},',
+           '    {"framegen-stats", mp_property_framegen_stats},\n    {"framegen-fast", mp_property_framegen_fast},')
+    marker = "static int mp_property_frame_drop_vo("
+    function = """struct fg_counters fg_stats;
+
+static int mp_property_framegen_fast(void *ctx, struct m_property *prop,
+                                     int action, void *arg)
+{
+    if (action == M_PROPERTY_SET) {
+        atomic_store(&fg_stats.fast, *(bool *)arg);
+        return M_PROPERTY_OK;
+    }
+    return m_property_bool_ro(action, arg, atomic_load(&fg_stats.fast));
+}
+
+static int mp_property_framegen_stats(void *ctx, struct m_property *prop,
+                                      int action, void *arg)
+{
+    if (action == M_PROPERTY_GET)
+        atomic_store(&fg_stats.until, mp_time_ns() + 2500000000LL);
+    char data[96];
+    snprintf(data, sizeof(data), "%u %u %u %d", atomic_load(&fg_stats.decoded),
+             atomic_load(&fg_stats.submitted), atomic_load(&fg_stats.presented),
+             (int)atomic_load(&fg_stats.verified));
+    return m_property_strdup_ro(action, arg, data);
+}
+
+"""
+    text = cmd.read_text()
+    if function not in text:
+        if text.count(marker) != 1:
+            raise ValueError("Unexpected mpv command implementation")
+        cmd.write_text(text.replace(marker, function + marker))
+
+
 def register(mpv, sdk, lsfg=None):
     include = sdk.resolve() / "include"
     if not (include / "QNN/QnnInterface.h").is_file():
@@ -22,6 +84,7 @@ def register(mpv, sdk, lsfg=None):
     target = mpv / "video/filter"
     for src in [SOURCE / "vf_anvil.c", *SOURCE.glob("*.h")]:
         shutil.copy2(src, target / src.name)
+    instrument(mpv)
     host = lsfg or SOURCE.parents[1] / ".local/ci/lsfg/host"
     if not (host / "lsfg_npu_local.c").is_file():
         raise FileNotFoundError("Run bash ci/lsfg.sh first")

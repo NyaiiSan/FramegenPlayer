@@ -30,7 +30,8 @@ class BuildTest(unittest.TestCase):
                 entries[f"assets/anvil/{chip}/libQnnHtp{arch}Skel.so"] = b"test"
                 entries[f"lib/arm64-v8a/libQnnHtp{arch}Stub.so"] = b"test"
             for lib in ("mpv", "avcodec", "player", "QnnSystem", "QnnHtp", "QnnHtpPrepare"):
-                entries[f"lib/arm64-v8a/lib{lib}.so"] = b"ANVIL VFI LSFG Tier 2"
+                entries[f"lib/arm64-v8a/lib{lib}.so"] = (
+                    b"ANVIL VFI LSFG Tier 2 fgvideo framegen-stats framegen-fast eglGetFrameTimestampsANDROID")
             entries["assets/lsfg/libthorflow_skel.so"] = b"dsp"
             apk = self.root / f"{group}.apk"
             with patch.object(check_apk, "TARGETS", targets):
@@ -53,6 +54,14 @@ class BuildTest(unittest.TestCase):
         (sdk / "include/QNN/QnnInterface.h").touch()
         (mpv / "video/filter").mkdir(parents=True)
         (mpv / "filters").mkdir()
+        (mpv / "video/out/opengl").mkdir(parents=True)
+        (mpv / "player").mkdir()
+        (mpv / "filters/f_decoder_wrapper.c").write_text(
+            '#include "osdep/timer.h"\nstruct priv {\n        mpi->nominal_fps = p->fps;\n    process_output_frame(p, frame);')
+        (mpv / "video/out/opengl/context_android.c").write_text(
+            '#include "context.h"\n    EGLSurface egl_surface;\n    eglSwapBuffers(p->egl_display, p->egl_surface);')
+        (mpv / "player/command.c").write_text(
+            '#include "common/common.h"\nstatic int mp_property_frame_drop_vo(\n    {"frame-drop-count", mp_property_frame_drop_vo},')
         (mpv / "filters/user_filters.h").write_text("extern const struct mp_user_filter_entry vf_format;")
         (mpv / "filters/user_filters.c").write_text("    &vf_format,")
         (mpv / "meson.build").write_text(
@@ -63,6 +72,8 @@ class BuildTest(unittest.TestCase):
         for _ in range(2):
             register_filter.register(mpv, sdk, host)
         self.assertEqual((mpv / "meson.build").read_text().count("lsfg_npu_local.c"), 1)
+        self.assertEqual((mpv / "player/command.c").read_text().count('"framegen-stats"'), 1)
+        self.assertEqual((mpv / "video/out/opengl/context_android.c").read_text().count('fg_swap('), 1)
         self.assertEqual((mpv / "filters/user_filters.c").read_text().count("&vf_anvil,"), 1)
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)
         self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 5)

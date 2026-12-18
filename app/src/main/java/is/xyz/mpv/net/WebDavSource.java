@@ -3,6 +3,9 @@ package is.xyz.mpv.net;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +18,7 @@ import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 import okhttp3.Credentials;
+import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -24,19 +28,44 @@ import okhttp3.Response;
 
 public final class WebDavSource implements NetworkSource {
     private static final Pattern RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
-    private final OkHttpClient client = new OkHttpClient.Builder()
-            .followRedirects(false).followSslRedirects(false)
-            .callTimeout(30, TimeUnit.SECONDS).build();
+    private final OkHttpClient client;
     private final HttpUrl root;
     private final String auth;
 
     public WebDavSource(String url, String user, String password) {
+        this(url, user, password, false);
+    }
+
+    static boolean localAddress(InetAddress ip) {
+        byte[] b = ip.getAddress();
+        return ip.isSiteLocalAddress() || ip.isLinkLocalAddress() || ip.isLoopbackAddress()
+                || (b.length == 16 && (b[0] & 0xfe) == 0xfc);
+    }
+
+    public WebDavSource(String url, String user, String password, boolean allowLanHttp) {
         root = HttpUrl.get(url.endsWith("/") ? url : url + "/");
         if (!root.username().isEmpty() || !root.password().isEmpty() ||
                 root.query() != null || root.fragment() != null)
             throw new IllegalArgumentException("请单独填写账号密码，并使用不含查询参数的目录地址");
-        if (!root.isHttps() && (!user.isEmpty() || !password.isEmpty()))
-            throw new IllegalArgumentException("使用账号时请通过 HTTPS 连接");
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false)
+                .callTimeout(30, TimeUnit.SECONDS);
+        if (!root.isHttps() && (!user.isEmpty() || !password.isEmpty())) {
+            if (!allowLanHttp) throw new IllegalArgumentException("使用账号时请确认局域网 HTTP 风险");
+            // Check the actual route, including numeric literals (OkHttp may skip DNS).
+            builder.proxy(Proxy.NO_PROXY).dns(host -> {
+                List<InetAddress> answers = Dns.SYSTEM.lookup(host);
+                for (InetAddress ip : answers)
+                    if (!localAddress(ip)) throw new UnknownHostException("WebDAV HTTP 认证仅允许局域网地址");
+                return answers;
+            }).addNetworkInterceptor(chain -> {
+                InetAddress ip = chain.connection().route().socketAddress().getAddress();
+                if (ip == null || !localAddress(ip))
+                    throw new IOException("WebDAV HTTP 认证仅允许局域网地址");
+                return chain.proceed(chain.request());
+            });
+        }
+        client = builder.build();
         auth = user.isEmpty() ? null : Credentials.basic(user, password, StandardCharsets.UTF_8);
     }
 

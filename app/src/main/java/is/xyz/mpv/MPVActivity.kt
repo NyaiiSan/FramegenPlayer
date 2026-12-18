@@ -187,6 +187,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     @SuppressLint("ClickableViewAccessibility")
     private fun initListeners() {
         with (binding) {
+            backBtn.setOnClickListener { onBackPressedImpl() }
+            queueBtn.setOnClickListener { openPlaylistMenu(pauseForDialog()) }
+            fpsBtn.setOnClickListener {
+                statsFPS = !statsFPS
+                val prefs = getDefaultSharedPreferences(this@MPVActivity)
+                if (!prefs.getString("stats_mode", "").orEmpty().startsWith("lua")) {
+                    prefs.edit().putString("stats_mode", if (statsFPS) "native_fps" else "").apply()
+                }
+                restartStats()
+            }
             prevBtn.setOnClickListener { playlistPrev() }
             nextBtn.setOnClickListener { playlistNext() }
             cycleAudioBtn.setOnClickListener { cycleAudio() }
@@ -265,6 +275,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             binding.playbackSeekbar.thumbTintList = ColorStateList.valueOf(accent)
             binding.toggleVfiBtn.setTextColor(accent)
             binding.statsTextView.setTextColor(accent)
+            binding.playBtn.backgroundTintList = ColorStateList.valueOf(accent)
         }
 
         // Init controls to be hidden and view fullscreen
@@ -291,8 +302,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN))
             binding.topLockBtn.visibility = View.GONE
 
-        if (showMediaTitle)
-            binding.controlsTitleGroup.visibility = View.VISIBLE
+        binding.fullTitleTextView.isVisible = showMediaTitle
 
         updateOrientation(true)
 
@@ -311,7 +321,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
-        player.playFile(filepath)
+        MPVLib.setPropertyBoolean("framegen-fast", false)
+        player.playFile(filepath, intent.action == DirectoryQueue.ACTION)
 
         mediaSession = initMediaSession()
         updateMediaSession()
@@ -345,6 +356,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     override fun onDestroy() {
         Log.v(TAG, "Exiting.")
 
+        gestures.cancel()
+        fadeHandler.removeCallbacksAndMessages(null)
         // Suppress any further callbacks
         activityIsForeground = false
 
@@ -366,6 +379,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         player.removeObserver(this)
         MPVLib.removeLogObserver(anvilLog)
         player.destroy()
+        DirectoryQueue.clear()
         remoteFiles.forEach { runCatching { it.close() } }
         remoteFiles.clear()
         super.onDestroy()
@@ -382,12 +396,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             return
         }
 
+        val load = if (intent.action == DirectoryQueue.ACTION) "loadlist" else "loadfile"
         if (!activityIsForeground && didResumeBackgroundPlayback) {
-            MPVLib.command(arrayOf("loadfile", filepath, "append"))
+            MPVLib.command(arrayOf(load, filepath, "append"))
             showToast(getString(R.string.notice_file_appended))
             moveTaskToBack(true)
         } else {
-            MPVLib.command(arrayOf("loadfile", filepath))
+            MPVLib.command(arrayOf(load, filepath))
         }
     }
 
@@ -419,6 +434,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun onPause() {
+        gestures.cancel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             if (isInMultiWindowMode || isInPictureInPictureMode) {
                 Log.v(TAG, "Going into multi-window mode")
@@ -500,7 +516,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (this.autoRotationMode != "manual") // don't reset
             this.autoRotationMode = getString("auto_rotation", R.string.pref_auto_rotation_default)
         this.controlsAtBottom = prefs.getBoolean("bottom_controls", true)
-        this.showMediaTitle = prefs.getBoolean("display_media_title", false)
+        this.showMediaTitle = prefs.getBoolean("display_media_title", true)
         this.useTimeRemaining = prefs.getBoolean("use_time_remaining", false)
         this.ignoreAudioFocus = prefs.getBoolean("ignore_audio_focus", false)
         this.playlistExitWarning = prefs.getBoolean("playlist_exit_warning", true)
@@ -519,11 +535,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     override fun onStart() {
         super.onStart()
         activityIsStopped = false
+        restartStats()
     }
 
     override fun onStop() {
         super.onStop()
         activityIsStopped = true
+        fadeHandler.removeCallbacks(statsTick)
     }
 
     override fun onResume() {
@@ -541,6 +559,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // Init controls to be hidden and view fullscreen
         hideControls()
         readSettings()
+        restartStats()
 
         activityIsForeground = true
         if (playbackHasStarted) updateVfi()
@@ -554,8 +573,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun savePosition() {
-        if (!shouldSavePosition || MPVLib.getPropertyString("path")?.startsWith("fd://") == true)
-            return
+        if (!shouldSavePosition) return
+        val path = MPVLib.getPropertyString("path") ?: return
+        // Both kinds of handle expire when the playback session ends.
+        if (path.startsWith("fd://") || path.startsWith("fgvideo://")) return
         if (MPVLib.getPropertyBoolean("eof-reached") ?: true) {
             Log.d(TAG, "player indicates EOF, not saving watch-later config")
             return
@@ -651,8 +672,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     /** dpad navigation */
     private var btnSelected = -1
 
-    private var mightWantToToggleControls = false
-
     /** true if we're actually outputting any audio (includes the mute state, but not pausing) */
     private var isPlayingAudio = false
 
@@ -684,10 +703,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
-    private fun updateStats() {
-        if (!statsFPS)
-            return
-        binding.statsTextView.text = getString(R.string.ui_fps, player.estimatedVfFps)
+    private val meter = FrameMeter()
+    private val statsTick = object : Runnable {
+        override fun run() {
+            if (!statsFPS || activityIsStopped || isFinishing || isDestroyed) return
+            val data = MPVLib.getPropertyString("framegen-stats")
+            val drops = MPVLib.getPropertyInt("frame-drop-count") ?: 0
+            binding.statsTextView.text = meter.sample(data, SystemClock.elapsedRealtime()) + "   丢帧 $drops"
+            fadeHandler.postDelayed(this, 1000)
+        }
+    }
+
+    private fun restartStats() {
+        fadeHandler.removeCallbacks(statsTick)
+        meter.reset()
+        binding.statsTextView.isVisible = statsFPS
+        binding.fpsBtn.isSelected = statsFPS
+        binding.fpsBtn.alpha = if (statsFPS) 1f else 0.72f
+        if (statsFPS) fadeHandler.post(statsTick)
     }
 
     private fun controlsShouldBeVisible(): Boolean {
@@ -716,11 +749,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             binding.controls.visibility = View.VISIBLE
             binding.topControls.visibility = View.VISIBLE
 
-            if (this.statsFPS) {
-                updateStats()
-                binding.statsTextView.visibility = View.VISIBLE
-            }
-
             val insetsController = WindowCompat.getInsetsController(window, window.decorView)
             insetsController.show(WindowInsetsCompat.Type.navigationBars())
         }
@@ -738,7 +766,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // see http://stackoverflow.com/a/12655713/2606891
         binding.controls.visibility = View.GONE
         binding.topControls.visibility = View.GONE
-        binding.statsTextView.visibility = View.GONE
 
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
@@ -809,25 +836,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) gestures.cancel()
         if (lockedUI) {
             if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_DOWN)
                 showUnlockControls()
             return super.dispatchTouchEvent(ev)
         }
 
-        if (super.dispatchTouchEvent(ev)) {
-            // reset delay if the event has been handled
-            // ideally we'd want to know if the event was delivered to controls, but we can't
-            if (binding.controls.visibility == View.VISIBLE && !fadeRunnable.hasStarted)
-                showControls()
-            if (ev.action == MotionEvent.ACTION_UP)
-                return true
-        }
-        if (ev.action == MotionEvent.ACTION_DOWN)
-            mightWantToToggleControls = true
-        if (ev.action == MotionEvent.ACTION_UP && mightWantToToggleControls) {
-            toggleControls()
-        }
+        if (super.dispatchTouchEvent(ev) && ev.actionMasked == MotionEvent.ACTION_DOWN &&
+            binding.controls.isVisible && !fadeRunnable.hasStarted)
+            showControls()
         return true
     }
 
@@ -835,7 +853,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
      * Returns views eligible for dpad button navigation
      */
     private fun dpadButtons(): Sequence<View> {
-        val groups = arrayOf(binding.controlsButtonGroup, binding.topControls)
+        val groups = arrayOf(binding.transport, binding.controlsButtonGroup, binding.topControls)
         return sequence {
             for (g in groups) {
                 for (i in 0 until g.childCount) {
@@ -1005,6 +1023,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun onPiPModeChangedImpl(state: Boolean) {
         Log.v(TAG, "onPiPModeChanged($state)")
         if (state) {
+            gestures.cancel()
             lockedUI = true
             hideControls()
             return
@@ -1044,6 +1063,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             else null
         }
 
+        if (intent.action == DirectoryQueue.ACTION) return DirectoryQueue.take(intent)
         if (intent.action == RemotePlayback.ACTION) {
             val descriptor = RemotePlayback.take(intent) ?: return null
             remoteFiles.add(descriptor)
@@ -1428,6 +1448,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun lockUI() {
+        gestures.cancel()
         lockedUI = true
         hideControlsFade()
     }
@@ -1719,53 +1740,17 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun updateAudioUI() {
-        val audioButtons = arrayOf(R.id.prevBtn, R.id.cycleAudioBtn, R.id.playBtn,
-                R.id.cycleSpeedBtn, R.id.nextBtn)
-        val videoButtons = arrayOf(R.id.cycleAudioBtn, R.id.cycleSubsBtn, R.id.playBtn,
-                R.id.cycleDecoderBtn, R.id.cycleSpeedBtn)
-
-        val shouldUseAudioUI = isPlayingAudioOnly()
-        if (shouldUseAudioUI == useAudioUI)
-            return
-        useAudioUI = shouldUseAudioUI
-        Log.v(TAG, "Audio UI: $useAudioUI")
-
-        val seekbarGroup = binding.controlsSeekbarGroup
-        val buttonGroup = binding.controlsButtonGroup
-
-        if (useAudioUI) {
-            // Move prev/next file from seekbar group to buttons group
-            Utils.viewGroupMove(seekbarGroup, R.id.prevBtn, buttonGroup, 0)
-            Utils.viewGroupMove(seekbarGroup, R.id.nextBtn, buttonGroup, -1)
-
-            // Change button layout of buttons group
-            Utils.viewGroupReorder(buttonGroup, audioButtons)
-
-            // Show song title and more metadata
-            binding.controlsTitleGroup.visibility = View.VISIBLE
-            Utils.viewGroupReorder(binding.controlsTitleGroup, arrayOf(R.id.titleTextView, R.id.minorTitleTextView))
-            updateMetadataDisplay()
-
-            showControls()
-        } else {
-            Utils.viewGroupMove(buttonGroup, R.id.prevBtn, seekbarGroup, 0)
-            Utils.viewGroupMove(buttonGroup, R.id.nextBtn, seekbarGroup, -1)
-
-            Utils.viewGroupReorder(buttonGroup, videoButtons)
-
-            // Show title only depending on settings
-            if (showMediaTitle) {
-                binding.controlsTitleGroup.visibility = View.VISIBLE
-                Utils.viewGroupReorder(binding.controlsTitleGroup, arrayOf(R.id.fullTitleTextView))
-                updateMetadataDisplay()
-            } else {
-                binding.controlsTitleGroup.visibility = View.GONE
-            }
-
-            hideControls() // do NOT use fade runnable
-        }
-
-        // Visibility might have changed, so update
+        val audio = isPlayingAudioOnly()
+        if (useAudioUI == audio) return
+        useAudioUI = audio
+        binding.titleTextView.isVisible = audio
+        binding.minorTitleTextView.isVisible = audio
+        binding.fullTitleTextView.isVisible = !audio && showMediaTitle
+        binding.cycleSubsBtn.isVisible = !audio
+        binding.cycleDecoderBtn.isVisible = !audio
+        binding.toggleVfiBtn.isVisible = !audio
+        updateMetadataDisplay()
+        if (audio) showControls() else hideControls()
         updatePlaylistButtons()
     }
 
@@ -1790,10 +1775,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         if (!userIsOperatingSeekbar)
             binding.playbackSeekbar.progress = position * SEEK_BAR_PRECISION
-
-        // Note: do NOT add other update functions here just because this is called every second.
-        // Use property observation instead.
-        updateStats()
     }
 
     private fun updatePlaybackDuration(duration: Int) {
@@ -1831,7 +1812,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val plCount = psc.playlistCount
         val plPos = psc.playlistPos
 
-        if (!useAudioUI && plCount == 1) {
+        binding.queueBtn.text = if (plCount > 1) "${plPos + 1} / $plCount" else "播放列表"
+        binding.queueBtn.contentDescription = "播放列表，当前第 ${plPos + 1} 个，共 $plCount 个"
+        if (!useAudioUI && plCount <= 1) {
             // use View.GONE so the buttons won't take up any space
             binding.prevBtn.visibility = View.GONE
             binding.nextBtn.visibility = View.GONE
@@ -1840,7 +1823,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         binding.prevBtn.visibility = View.VISIBLE
         binding.nextBtn.visibility = View.VISIBLE
 
-        val g = ContextCompat.getColor(this, R.color.tint_disabled)
+        val g = 0x66ffffff
         val w = ContextCompat.getColor(this, R.color.tint_normal)
         binding.prevBtn.imageTintList = ColorStateList.valueOf(if (plPos == 0) g else w)
         binding.nextBtn.imageTintList = ColorStateList.valueOf(if (plPos == plCount-1) g else w)
@@ -2020,6 +2003,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (!activityIsForeground) return
         when (eventId) {
             MpvEvent.MPV_EVENT_START_FILE -> {
+                gestures.cancel()
+                meter.reset()
                 anvilFailed = false
                 lsfgFailed = false
                 player.requestedHz = 0f
@@ -2118,6 +2103,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var initialSeek = 0f
     private var initialBright = 0f
     private var initialVolume = 0
+    private var tapAnchor = 0.0
+    private var holdSpeed: Double? = null
+    private var holdPaused = false
+
     private var maxVolume = 0
     /** 0 = initial, 1 = paused, 2 = was already paused */
     private var pausedForSeek = 0
@@ -2134,8 +2123,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         when (p) {
             /* Drag gestures */
             PropertyChange.Init -> {
-                mightWantToToggleControls = false
-
                 initialSeek = (psc.position / 1000f)
                 initialBright = Utils.getScreenBrightness(this) ?: 0.5f
                 with (audioManager!!) {
@@ -2204,13 +2191,33 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             }
 
             /* Tap gestures */
+            PropertyChange.ToggleControls -> toggleControls()
+            PropertyChange.HoldStart -> {
+                if (holdSpeed != null || !playbackHasStarted) return
+                holdSpeed = player.playbackSpeed ?: 1.0
+                holdPaused = player.paused == true
+                MPVLib.setPropertyBoolean("framegen-fast", true)
+                player.playbackSpeed = 3.0
+                if (holdPaused) player.paused = false
+                fadeHandler.removeCallbacks(fadeRunnable3)
+                gestureTextView.text = "3×  快进"
+                gestureTextView.isVisible = true
+            }
+            PropertyChange.HoldEnd -> {
+                val speed = holdSpeed ?: return
+                if (holdPaused) player.paused = true
+                player.playbackSpeed = speed
+                MPVLib.setPropertyBoolean("framegen-fast", false)
+                holdSpeed = null
+                gestureTextView.isVisible = false
+            }
             PropertyChange.SeekFixed -> {
-                val seekTime = diff * 10f
-                val newPos = psc.positionSec + seekTime.toInt() // only for display
-                MPVLib.command(arrayOf("seek", seekTime.toString(), "relative"))
-
-                val diffText = Utils.prettyTime(seekTime.toInt(), true)
-                gestureTextView.text = getString(R.string.ui_seek_distance, Utils.prettyTime(newPos), diffText)
+                if (kotlin.math.abs(diff) == 1f) tapAnchor = player.timePos ?: psc.positionSec.toDouble()
+                val steps = diff.toInt()
+                val target = gestures.series.position(tapAnchor, steps, psc.duration / 1000.0)
+                MPVLib.command(arrayOf("seek", target.toString(), "absolute+exact"))
+                val sign = if (steps > 0) "+" else ""
+                gestureTextView.text = "$sign${steps * 10} 秒   ·   ${Utils.prettyTime(target.toInt())}"
                 fadeGestureText()
             }
             PropertyChange.PlayPause -> player.cyclePause()
@@ -2224,7 +2231,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     companion object {
         private const val TAG = "mpv"
         // how long should controls be displayed on screen (ms)
-        private const val CONTROLS_DISPLAY_TIMEOUT = 1500L
+        private const val CONTROLS_DISPLAY_TIMEOUT = 2800L
         // how long controls fade to disappear (ms)
         private const val CONTROLS_FADE_DURATION = 500L
         // resolution (px) of the thumbnail displayed with playback notification

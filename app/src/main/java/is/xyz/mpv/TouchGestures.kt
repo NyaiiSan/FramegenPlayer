@@ -3,7 +3,8 @@ package `is`.xyz.mpv
 import android.content.SharedPreferences
 import android.content.res.Resources
 import android.graphics.PointF
-import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.MotionEvent
 import kotlin.math.*
@@ -16,6 +17,9 @@ enum class PropertyChange {
     Finalize,
 
     /* Tap gestures */
+    ToggleControls,
+    HoldStart,
+    HoldEnd,
     SeekFixed,
     PlayPause,
     Custom,
@@ -30,6 +34,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
     private enum class State {
         Up,
         Down,
+        Holding,
         ControlSeek,
         ControlVolume,
         ControlBright,
@@ -39,10 +44,17 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
     // relevant movement direction for the current state (0=H, 1=V)
     private var stateDirection = 0
 
-    // timestamp of the last tap (ACTION_UP)
-    private var lastTapTime = 0L
-    // when the current gesture began
-    private var lastDownTime = 0L
+    val series = TapSeries()
+    private val handler = Handler(Looper.getMainLooper())
+    private val single = Runnable { sendPropertyChange(PropertyChange.ToggleControls, 0f) }
+    private val hold = Runnable {
+        if (state == State.Down && !moved) {
+            series.clear()
+            state = State.Holding
+            sendPropertyChange(PropertyChange.HoldStart, 0f)
+        }
+    }
+    private var moved = false
 
     // where user initially placed their finger (ACTION_DOWN)
     private var initialPos = PointF()
@@ -102,36 +114,35 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
         private const val DEADZONE = 5
     }
 
-    private fun processTap(p: PointF): Boolean {
-        if (state == State.Up) {
-            lastDownTime = SystemClock.uptimeMillis()
-            // 3 is another arbitrary value here that seems good enough
-            if (PointF(lastPos.x - p.x, lastPos.y - p.y).length() > trigger * 3)
-                lastTapTime = 0 // last tap was too far away, invalidate
-            return true
+    private fun processTap(e: MotionEvent) {
+        if (moved || e.eventTime - e.downTime >= TAP_DURATION) {
+            series.clear()
+            return
         }
-        // discard if any movement gesture took place
-        if (state != State.Down)
-            return false
-
-        val now = SystemClock.uptimeMillis()
-        if (now - lastDownTime >= TAP_DURATION) {
-            lastTapTime = 0 // finger was held too long, reset
-            return false
+        val zone = when {
+            e.x < width * .40f -> -1
+            e.x > width * .60f -> 1
+            else -> 0
         }
-        if (now - lastTapTime < TAP_DURATION) {
-            // [ Left 28% ] [    Center    ] [ Right 28% ]
-            if (p.x <= width * 0.28f)
-                tapGestureLeft?.let { sendPropertyChange(it, -1f); return true }
-            else if (p.x >= width * 0.72f)
-                tapGestureRight?.let { sendPropertyChange(it, 1f); return true }
-            else
-                tapGestureCenter?.let { sendPropertyChange(it, 0f); return true }
-            lastTapTime = 0
-        } else {
-            lastTapTime = now
+        val action = when (zone) {
+            -1 -> tapGestureLeft
+            1 -> tapGestureRight
+            else -> tapGestureCenter
         }
-        return false
+        if (action == null) {
+            series.clear()
+            single.run()
+            return
+        }
+        val steps = series.tap(zone, e.eventTime)
+        when {
+            steps == 0 -> handler.postDelayed(single, TAP_DURATION)
+            action == PropertyChange.SeekFixed -> sendPropertyChange(action, (zone * steps).toFloat())
+            else -> {
+                series.clear()
+                sendPropertyChange(action, zone.toFloat())
+            }
+        }
     }
 
     private fun processMovement(p: PointF): Boolean {
@@ -147,7 +158,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
         val dr = if (stateDirection == 0) (dx / width) else (-dy / height)
 
         when (state) {
-            State.Up -> {}
+            State.Up, State.Holding -> {}
             State.Down -> {
                 // we might get into one of Control states if user moves enough
                 if (abs(dx) > trigger) {
@@ -158,8 +169,12 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
                     stateDirection = 1
                 }
                 // send Init so that it has a chance to cache values before we start modifying them
-                if (state != State.Down)
-                    sendPropertyChange(PropertyChange.Init, 0f)
+                if (abs(dx) > trigger || abs(dy) > trigger) {
+                    moved = true
+                    handler.removeCallbacks(hold)
+                    series.clear()
+                }
+                if (state != State.Down) sendPropertyChange(PropertyChange.Init, 0f)
             }
             State.ControlSeek ->
                 sendPropertyChange(PropertyChange.Seek, CONTROL_SEEK_MAX * dr)
@@ -201,37 +216,52 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
 
     fun onTouchEvent(e: MotionEvent): Boolean {
         if (width < 1 || height < 1) {
+            cancel()
             Log.w(TAG, "TouchGestures: width or height not set!")
             return false
         }
         if (!checkFloat(e.x, e.y)) {
+            cancel()
             Log.w(TAG, "TouchGestures: ignoring invalid point ${e.x} ${e.y}")
             return false
         }
-        var gestureHandled = false
         val point = PointF(e.x, e.y)
-        when (e.action) {
-            MotionEvent.ACTION_UP -> {
-                gestureHandled = processMovement(point) or processTap(point)
-                if (state != State.Down)
-                    sendPropertyChange(PropertyChange.Finalize, 0f)
-                state = State.Up
-            }
+        when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // deadzone on top/bottom
                 if (e.y < height * DEADZONE / 100 || e.y > height * (100 - DEADZONE) / 100)
                     return false
+                handler.removeCallbacks(single)
                 initialPos.set(point)
-                processTap(point)
                 lastPos.set(point)
+                moved = false
                 state = State.Down
-                // always return true on ACTION_DOWN to continue receiving events
-                gestureHandled = true
+                handler.postDelayed(hold, 400)
             }
-            MotionEvent.ACTION_MOVE -> {
-                gestureHandled = processMovement(point)
+            MotionEvent.ACTION_MOVE -> if (state != State.Up && state != State.Holding)
+                processMovement(point)
+            MotionEvent.ACTION_UP -> {
+                handler.removeCallbacks(hold)
+                if (state == State.Down) processMovement(point)
+                if (state == State.Down) {
+                    processTap(e)
+                    state = State.Up
+                } else cancel()
             }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancel()
         }
-        return gestureHandled
+        return true
+    }
+
+    fun cancel() {
+        handler.removeCallbacks(hold)
+        handler.removeCallbacks(single)
+        series.clear()
+        val last = state
+        state = State.Up
+        when (last) {
+            State.Holding -> sendPropertyChange(PropertyChange.HoldEnd, 0f)
+            State.Up, State.Down -> Unit
+            else -> sendPropertyChange(PropertyChange.Finalize, 0f)
+        }
     }
 }
