@@ -53,7 +53,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             val app = requireContext().applicationContext
             worker.execute {
                 val ok = runCatching { FrameGen.importDll(app, uri) }.isSuccess
-                if (ok) PreferenceManager.getDefaultSharedPreferences(app).edit().putBoolean(FrameGen.LSFG, true).apply()
+                if (ok) PreferenceManager.getDefaultSharedPreferences(app).edit()
+                    .putBoolean(FrameGen.LSFG, true).apply()
                 main.post {
                     if (view != null) {
                         refreshEngine()
@@ -66,20 +67,17 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         Utils.handleInsetsAsPadding(view)
-        val arch = Elite.available(requireContext())
         val screen = ui
-        screen.device.text = if (arch == null) "此安装包未包含本机的 NPU 型号，请检查构建选项"
-            else "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}"
         screen.local.setOnClickListener { picker.launch(arrayOf("video/*")) }
         screen.folder.setOnClickListener { folderPicker.launch(null) }
         screen.smb.setOnClickListener { connect(true) }
         screen.webdav.setOnClickListener { connect(false) }
         screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
         screen.engine.setOnClickListener { selectEngine() }
-        listOf(screen.local, screen.folder, screen.smb, screen.webdav, screen.engine).forEach { it.isEnabled = arch != null }
         screen.rates.addOnButtonCheckedListener { group, id, checked ->
             if (checked) prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
         }
+        refreshEngine()
         refreshFavorites()
     }
 
@@ -92,21 +90,62 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     }
 
     private fun refreshEngine() {
-        val lsfg = prefs.getBoolean(FrameGen.LSFG, false) && FrameGen.dll(requireContext()).isFile
-        ui.engine.text = if (lsfg) "LSFG  ▾" else "ANVIL  ▾"
-        ui.hint.text = if (lsfg) "实验性 Hexagon Tier 2 · 720p / 1080p SDR，最高 31 fps"
-            else "1080p SDR，最高 31 fps · 播放时轻触倍率可查看补帧状态"
+        val ctx = requireContext()
+        val arch = Elite.available(ctx)
+        val anvilHardware = FrameGen.hardware(ctx)
+        val lsfgHardware = FrameGen.lsfgHardware(ctx)
+        val backend = FrameGenRouting.select(
+            anvilHardware, lsfgHardware,
+            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.dll(ctx).isFile,
+        )
+        val canPlay = arch != null
+        val mode = when (backend) {
+            FrameGenBackend.LSFG_NPU -> "LSFG · NPU / Hexagon Tier 2"
+            FrameGenBackend.LSFG_GPU -> "LSFG · GPU / Vulkan"
+            FrameGenBackend.ANVIL_GPU -> "ANVIL · GPU"
+            FrameGenBackend.ANVIL_NPU -> "ANVIL · NPU"
+        }
+        val screen = ui
+        screen.device.text = when {
+            arch != null -> "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}   ·   $mode"
+            else -> "此安装包未适配本机，请检查骁龙型号和构建选项"
+        }
+        listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = canPlay }
+        screen.engine.isEnabled = arch != null
+        screen.engine.text = when (backend) {
+            FrameGenBackend.LSFG_NPU -> "LSFG NPU  ▾"
+            FrameGenBackend.LSFG_GPU -> "LSFG GPU  ▾"
+            FrameGenBackend.ANVIL_GPU -> "ANVIL GPU  ▾"
+            FrameGenBackend.ANVIL_NPU -> "ANVIL NPU  ▾"
+        }
+        screen.hint.text = when (backend) {
+            FrameGenBackend.LSFG_NPU -> "Hexagon Tier 2 · 3×/4× 使用重叠输出与 CPU 转换 · 720p / 1080p SDR"
+            FrameGenBackend.LSFG_GPU -> "LSFG · Vulkan GPU · 720p / 1080p SDR · 需原生 SPIR-V 着色器"
+            FrameGenBackend.ANVIL_GPU ->
+                "ANVIL · Vulkan GPU 生成全部中间帧 · 1080p SDR，最高 31 fps"
+            FrameGenBackend.ANVIL_NPU -> "ANVIL · NPU 生成中点，GPU 生成其余时刻 · 1080p SDR，最高 31 fps"
+        }
     }
 
     private fun selectEngine() {
         val ctx = requireContext()
-        val installed = FrameGen.dll(ctx).isFile
-        val choices = if (installed) arrayOf("ANVIL", "LSFG · 实验性", "更换 Lossless.dll", "删除 DLL 和模型缓存")
-            else arrayOf("ANVIL", "导入 Lossless.dll 使用 LSFG")
+        val backend = if (FrameGen.hardware(ctx) == FrameGenHardware.GPU) "GPU" else "NPU"
+        val lsfgBackend = when (FrameGen.lsfgHardware(ctx)) {
+            FrameGenHardware.GPU -> "LSFG · GPU / Vulkan"
+            FrameGenHardware.NPU -> "LSFG · NPU / Hexagon Tier 2"
+        }
+        val installed = Elite.available(ctx) != null && FrameGen.dll(ctx).isFile
+        val choices = if (installed)
+            arrayOf("ANVIL · $backend", lsfgBackend, "更换 Lossless.dll", "删除 DLL 和模型缓存")
+        else arrayOf("ANVIL · $backend", "导入 Lossless.dll 使用 LSFG")
         dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧引擎").setItems(choices) { _, i ->
             when {
-                i == 0 || i == 1 && installed -> {
-                    prefs.edit().putBoolean(FrameGen.LSFG, i == 1).apply()
+                i == 0 -> {
+                    prefs.edit().putBoolean(FrameGen.LSFG, false).apply()
+                    refreshEngine()
+                }
+                i == 1 && installed -> {
+                    prefs.edit().putBoolean(FrameGen.LSFG, true).apply()
                     refreshEngine()
                 }
                 i == 3 -> {
@@ -126,7 +165,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                         }.show()
                 }
                 else -> dialog = MaterialAlertDialogBuilder(ctx).setTitle("导入 LSFG 模型")
-                    .setMessage("请选择你自己拥有的 Lossless.dll。文件仅用于本机读取权重。需要设备允许 DSP 访问，首次加载可能需要几秒。不支持时将尝试 ANVIL。")
+                    .setMessage("请选择你自己拥有的 Lossless.dll。仅导入可信来源的文件。NPU 读取模型权重，GPU 使用文件中的 Vulkan 着色器。首次加载可能需要几秒。不支持时将尝试 ANVIL。")
                     .setNegativeButton("取消", null).setPositiveButton("选择文件") { _, _ ->
                         dllPicker.launch(arrayOf("*/*"))
                     }.show()

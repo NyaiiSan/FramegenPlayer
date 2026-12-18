@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,7 +32,7 @@ class BuildTest(unittest.TestCase):
                 entries[f"lib/arm64-v8a/libQnnHtp{arch}Stub.so"] = b"test"
             for lib in ("mpv", "avcodec", "player", "QnnSystem", "QnnHtp", "QnnHtpPrepare"):
                 entries[f"lib/arm64-v8a/lib{lib}.so"] = (
-                    b"ANVIL VFI LSFG Tier 2 fgvideo framegen-stats framegen-fast eglGetFrameTimestampsANDROID")
+                    b"ANVIL VFI LSFG Tier 2 LSFG Vulkan ANVIL[GPU-only] fgvideo framegen-stats framegen-fast eglGetFrameTimestampsANDROID")
             entries["assets/lsfg/libthorflow_skel.so"] = b"dsp"
             apk = self.root / f"{group}.apk"
             with patch.object(check_apk, "TARGETS", targets):
@@ -76,7 +77,47 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((mpv / "video/out/opengl/context_android.c").read_text().count('fg_swap('), 1)
         self.assertEqual((mpv / "filters/user_filters.c").read_text().count("&vf_anvil,"), 1)
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)
-        self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 5)
+        self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 6)
+        self.assertTrue((mpv / "video/filter/lsfg_pipeline.h").is_file())
+        for name in ("video.cpp", "lsfg_chain.cpp", "lsfg_generate.cpp", "lsfg_dll.cpp"):
+            self.assertEqual((mpv / "meson.build").read_text().count("video/lsfg_gpu/" + name), 1)
+            self.assertTrue((mpv / "video/lsfg_gpu" / name).is_file())
+
+    def test_project_page_uses_internal_navigation(self):
+        root = Path(__file__).resolve().parents[1] / "app/src/main/res/xml"
+        app = "{http://schemas.android.com/apk/res-auto}"
+        prefs = ET.parse(root / "preferences_root.xml").getroot()
+        about = next(p for p in prefs if p.get(app + "title") == "@string/project_about")
+        self.assertEqual(about.get(app + "fragment"),
+                         "is.xyz.mpv.preferences.PreferenceActivity$ProjectPreference")
+        self.assertIsNone(about.find("intent"))
+        keys = {p.get(app + "key") for p in ET.parse(root / "pref_project.xml").getroot()}
+        self.assertTrue({"project_version", "project_source"} <= keys)
+
+    def test_frame_generation_hardware_lists_have_selectable_entries(self):
+        root = Path(__file__).resolve().parents[1]
+        android = "{http://schemas.android.com/apk/res/android}"
+        app = "{http://schemas.android.com/apk/res-auto}"
+        pref = ET.parse(root / "app/src/main/res/xml/pref_general.xml").getroot()
+        by_key = {node.get(android + "key"): node for node in pref}
+        for key, entries in {
+            "framegen_hardware": "frame_generation_hardware_entries",
+            "framegen_lsfg_hardware": "lsfg_hardware_entries",
+        }.items():
+            node = by_key[key]
+            self.assertEqual(node.get(android + "defaultValue"), "npu")
+            # AppCompat's Material dialog loses its single-choice list when a
+            # dialogMessage is supplied alongside it. Keep these lists plain.
+            self.assertIsNone(node.get(android + "dialogMessage"))
+            self.assertIsNone(node.get(app + "dialogMessage"))
+            self.assertIsNone(node.get(app + "useSimpleSummaryProvider"))
+            self.assertEqual(node.get(android + "entries"), f"@array/{entries}")
+            self.assertEqual(node.get(android + "entryValues"), "@array/frame_generation_hardware_values")
+            arrays = ET.parse(root / "app/src/main/res/values/arrays.xml").getroot()
+            labels = arrays.find(f"./string-array[@name='{entries}']")
+            values = arrays.find("./string-array[@name='frame_generation_hardware_values']")
+            self.assertGreaterEqual(len(labels), 2)
+            self.assertEqual(len(labels), len(values))
 
 
 if __name__ == "__main__":

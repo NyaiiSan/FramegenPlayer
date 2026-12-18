@@ -93,8 +93,6 @@
     <string name="pref_header_advanced">Advanced</string>
     <string name="pref_header_advanced_summary"></string>
 
-    <string name="pref_header_about_mpv">About ANVIL</string>
-    <string name="pref_header_about_mpv_summary"></string>
 
     <string name="pref_default_file_manager_path_title">Default file manager path</string>
     <string name="pref_default_file_manager_path_summary" translatable="false">%s</string>
@@ -112,6 +110,10 @@
 
     <string name="pref_hardware_decoding_title">Hardware decoding</string>
     <string name="pref_hardware_decoding_summary">Attempt hardware decoding before falling back to software. This is generally more efficient.</string>
+
+    <string name="pref_frame_generation_hardware_title">ANVIL frame generation hardware</string>
+
+    <string name="pref_lsfg_hardware_title">LSFG frame generation hardware</string>
 
     <string name="pref_background_play_title">Background playback</string>
     <string name="pref_background_play_summary">Decide when playback should be automatically resumed background.</string>
@@ -243,4 +245,14 @@
     <string name="menu_add_sub">Add subtitles</string>
     <string name="menu_chapter_prev">Previous chapter</string>
     <string name="menu_chapter_next">Next chapter</string>
+    <string name="project_about">About FrameGen Player</string>
+    <string name="project_summary">Project, version and source code</string>
+    <string name="project_description">Local, SMB and WebDAV video playback with 2×, 3× and 4× interpolation on supported Snapdragon devices.</string>
+    <string name="project_version">Installed version</string>
+    <string name="project_engines">Frame interpolation</string>
+    <string name="project_hardware">ANVIL and LSFG can each use the NPU or GPU. LSFG requires your own compatible Lossless.dll.</string>
+    <string name="project_source">Source code</string>
+    <string name="project_credits">Open source components</string>
+    <string name="project_attribution">Based on mpv-android-anvil, mpv and FFmpeg. LSFG uses lsfg-hexagon and the DroidDeck Vulkan port of lsfg-vk. See the repository for licenses.</string>
+    <string name="framegen_repository" translatable="false">https://github.com/NyaiiSan/FramegenPlayer</string>
 </resources>

@@ -34,11 +34,8 @@
 
     <Preference
         app:icon="@drawable/round_info_24"
-        app:summary="@string/pref_header_about_mpv_summary"
-        app:title="@string/pref_header_about_mpv">
-        <intent
-            android:targetClass="is.xyz.mpv.preferences.AboutActivity"
-            android:targetPackage="com.nihildigit.anvildemo" />
-    </Preference>
+        app:fragment="is.xyz.mpv.preferences.PreferenceActivity$ProjectPreference"
+        app:summary="@string/project_summary"
+        app:title="@string/project_about" />
 
 </PreferenceScreen>

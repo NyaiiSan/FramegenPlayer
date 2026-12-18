@@ -1,0 +1,26 @@
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    <Preference
+        app:icon="@drawable/round_info_24"
+        app:title="FrameGen Player"
+        app:summary="@string/project_description"
+        app:selectable="false" />
+    <Preference
+        app:key="project_version"
+        app:title="@string/project_version"
+        app:enableCopying="true"
+        app:selectable="false" />
+    <Preference
+        app:title="@string/project_engines"
+        app:summary="@string/project_hardware"
+        app:selectable="false" />
+    <Preference
+        app:key="project_source"
+        app:icon="@drawable/round_code_24"
+        app:title="@string/project_source"
+        app:summary="@string/framegen_repository"
+        app:enableCopying="true" />
+    <Preference
+        app:title="@string/project_credits"
+        app:summary="@string/project_attribution"
+        app:selectable="false" />
+</PreferenceScreen>

@@ -24,7 +24,8 @@ def check(file):
         mpv = apk.read(native + "libmpv.so")
         if b"fgvideo" not in apk.read(native + "libplayer.so"):
             raise ValueError("Missing directory stream registration")
-        for marker in (b"ANVIL VFI", b"LSFG Tier 2", b"framegen-stats", b"framegen-fast",
+        for marker in (b"ANVIL VFI", b"LSFG Tier 2", b"LSFG Vulkan", b"ANVIL[GPU-only]",
+                       b"framegen-stats", b"framegen-fast",
                        b"eglGetFrameTimestampsANDROID"):
             if marker not in mpv:
                 raise ValueError(f"Missing filter in libmpv: {marker!r}")

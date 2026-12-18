@@ -14,7 +14,9 @@ import androidx.fragment.app.FragmentManager
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
+import androidx.preference.ListPreference
 import com.google.android.material.color.DynamicColors
+import `is`.xyz.mpv.FrameGen
 import `is`.xyz.mpv.R
 
 class PreferenceActivity : AppCompatActivity(),
@@ -111,12 +113,56 @@ class PreferenceActivity : AppCompatActivity(),
         }
     }
 
+    class ProjectPreference : PreferenceFragmentCompat() {
+        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            setPreferencesFromResource(R.xml.pref_project, rootKey)
+            val ctx = requireContext()
+            val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            findPreference<Preference>("project_version")?.summary =
+                "${info.versionName} (${info.longVersionCode}) · ${ctx.packageName}"
+            findPreference<Preference>("project_source")?.setOnPreferenceClickListener {
+                val url = getString(R.string.framegen_repository)
+                try {
+                    startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(ctx, url, android.widget.Toast.LENGTH_LONG).show()
+                }
+                true
+            }
+        }
+    }
+
     class GeneralPreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.pref_general, rootKey)
             // hide Material You on Android 11 or lower
             preferenceManager.findPreference<Preference>("material_you_theming")?.isVisible =
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            refreshFrameGenSummaries()
+        }
+
+        override fun onResume() {
+            super.onResume()
+            refreshFrameGenSummaries()
+        }
+
+        private fun refreshFrameGenSummaries() {
+            val values = resources.getStringArray(R.array.frame_generation_hardware_values)
+            for ((key, entriesRes) in listOf(
+                FrameGen.HARDWARE to R.array.frame_generation_hardware_entries,
+                FrameGen.LSFG_HARDWARE to R.array.lsfg_hardware_entries,
+            )) {
+                val pref = findPreference<ListPreference>(key) ?: continue
+                val entries = resources.getStringArray(entriesRes)
+                val label: (String?) -> CharSequence = { value ->
+                    entries.getOrElse(values.indexOf(value)) { entries.first() }
+                }
+                pref.summary = label(pref.value)
+                pref.setOnPreferenceChangeListener { _, newValue ->
+                    pref.summary = label(newValue as? String)
+                    true
+                }
+            }
         }
     }
 

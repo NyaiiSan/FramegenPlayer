@@ -77,7 +77,6 @@
     <string name="pref_header_gestures">Gestos tàctils</string>
     <string name="pref_header_developer">Desenvolupador</string>
     <string name="pref_header_advanced">Avançat</string>
-    <string name="pref_header_about_mpv">Quant a mpv</string>
 
     <string name="pref_default_file_manager_path_title">Camí per defecte del gestor de fitxers</string>
 	

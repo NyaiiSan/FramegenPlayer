@@ -89,8 +89,6 @@
     <string name="pref_header_advanced">Zaawansowane</string>
     <string name="pref_header_advanced_summary"></string>
 
-    <string name="pref_header_about_mpv">Informacje o mpv</string>
-    <string name="pref_header_about_mpv_summary"></string>
 
     <string name="pref_default_file_manager_path_title">Domyślna ścieżka menedżera plików</string>
 

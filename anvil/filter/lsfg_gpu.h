@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+struct lsfg_gpu;
+struct lsfg_gpu *lsfg_gpu_open(const char *dll, int width, int height, int multiplier);
+void lsfg_gpu_close(struct lsfg_gpu *gpu);
+// Mapped coherent RGBA8 planes. Slot 0 is input, slots 1..multiplier-1 are output.
+uint8_t *lsfg_gpu_pixels(struct lsfg_gpu *gpu, int slot);
+int lsfg_gpu_run(struct lsfg_gpu *gpu, unsigned history);
+#ifdef __cplusplus
+}
+#endif

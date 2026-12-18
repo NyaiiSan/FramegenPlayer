@@ -42,4 +42,12 @@
         <item>播放/暂停</item>
         <item>自定义</item>
     </string-array>
+    <string-array name="frame_generation_hardware_entries">
+        <item>NPU · ANVIL（推荐）</item>
+        <item>GPU · Vulkan（不依赖 NPU）</item>
+    </string-array>
+    <string-array name="lsfg_hardware_entries">
+        <item>NPU · Hexagon Tier 2（推荐）</item>
+        <item>GPU · LSFG Vulkan（实验性）</item>
+    </string-array>
 </resources>

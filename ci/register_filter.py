@@ -89,12 +89,20 @@ def register(mpv, sdk, lsfg=None):
     if not (host / "lsfg_npu_local.c").is_file():
         raise FileNotFoundError("Run bash ci/lsfg.sh first")
     shutil.copytree(host, target / "lsfg", dirs_exist_ok=True)
+    gpu = SOURCE.parent / "lsfg_gpu"
+    shutil.copytree(gpu, mpv / "video/lsfg_gpu", dirs_exist_ok=True)
+    gpu_sources = ", ".join(f"'video/lsfg_gpu/{p.name}'" for p in sorted(gpu.glob("*.cpp")))
     sources = ", ".join(f"'video/filter/lsfg/{p.name}'" for p in sorted(host.glob("*.c")))
     insert(mpv / "filters/user_filters.h", "extern const struct mp_user_filter_entry vf_format;",
            "extern const struct mp_user_filter_entry vf_anvil;")
     insert(mpv / "filters/user_filters.c", "    &vf_format,", "    &vf_anvil,")
     insert(mpv / "meson.build", "    'video/filter/vf_format.c',", "    'video/filter/vf_anvil.c',")
     insert(mpv / "meson.build", "    'video/filter/vf_anvil.c',", f"    {sources},")
+    insert(mpv / "meson.build", "    'video/filter/vf_anvil.c',", f"    {gpu_sources},")
+    insert(mpv / "meson.build", "    dependencies += cc.find_library('android')",
+           "    add_languages('cpp', native: false)\n"
+           "    add_project_link_arguments('-static-libstdc++', language: 'cpp')\n"
+           "    dependencies += cc.find_library('log')")
     # mpv uses GLES for display. ANVIL links the NDK Vulkan loader independently.
     insert(mpv / "meson.build", "    dependencies += cc.find_library('android')",
            "    dependencies += [cc.find_library('vulkan'), cc.find_library('dl')]")

@@ -24,6 +24,7 @@ internal object Elite {
 
     fun install(context: Context): Boolean {
         val soc = available(context) ?: return false
+        Os.setenv("FRAMEGEN_LSFG_DLL", FrameGen.dll(context).absolutePath, true)
         val arch = soc.htp
         val dir = File(context.filesDir, "anvil/$arch")
         return runCatching {
@@ -48,7 +49,6 @@ internal object Elite {
                     val params = FrameGen.params(context)
                     check(params.isDirectory || params.mkdirs())
                     Os.setenv("FRAMEGEN_LSFG_PARAMS", params.absolutePath, true)
-                    Os.setenv("FRAMEGEN_LSFG_DLL", FrameGen.dll(context).absolutePath, true)
                 }
             }
             true

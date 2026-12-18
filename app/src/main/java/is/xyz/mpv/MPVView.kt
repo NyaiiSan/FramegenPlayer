@@ -1,6 +1,7 @@
 package `is`.xyz.mpv
 
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Environment
 import android.preference.PreferenceManager
@@ -16,6 +17,39 @@ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_STRING
 import kotlin.reflect.KProperty
 
 internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(context, attrs) {
+    private var appliedHz = 0f
+    private var listening = false
+    private val displays = context.getSystemService(DisplayManager::class.java)
+    private val listener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) {
+            if (display?.displayId == id) syncRefreshRate()
+        }
+    }
+
+    fun watchDisplay(enable: Boolean) {
+        if (listening == enable) return
+        listening = enable
+        if (enable) {
+            displays.registerDisplayListener(listener, null)
+            syncRefreshRate()
+        } else {
+            displays.unregisterDisplayListener(listener)
+        }
+    }
+
+    // The system may switch modes asynchronously or decline the surface vote.
+    // Feed mpv only the rate actually reported for this display.
+    private fun syncRefreshRate() {
+        if (!listening) return
+        val hz = display?.refreshRate ?: return
+        if (!hz.isFinite() || hz <= 0 || hz == appliedHz) return
+        MPVLib.setPropertyDouble("display-fps-override", hz.toDouble())
+        appliedHz = hz
+        Log.i(TAG, "Display now $hz Hz, video request $requestedHz fps")
+    }
+
     var requestedHz = 0f
         set(value) {
             if (field == value) return
@@ -30,6 +64,7 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         super.surfaceCreated(holder)
+        syncRefreshRate()
         if (requestedHz > 0) requestRate(holder.surface)
     }
 
@@ -48,17 +83,8 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         MPVLib.setOptionString("vd-lavc-o", "flags2=+export_mvs")
         // MPVActivity enables the filter after inspecting decoded video parameters.
 
-        // vo: set display fps as reported by android
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val disp = ContextCompat.getDisplayOrDefault(context)
-            val refreshRate = disp.mode.refreshRate
-
-            Log.v(TAG, "Display ${disp.displayId} reports FPS of $refreshRate")
-            MPVLib.setOptionString("display-fps-override", refreshRate.toString())
-        } else {
-            Log.v(TAG, "Android version too old, disabling refresh rate functionality " +
-                       "(${Build.VERSION.SDK_INT} < ${Build.VERSION_CODES.M})")
-        }
+        appliedHz = ContextCompat.getDisplayOrDefault(context).refreshRate
+        MPVLib.setOptionString("display-fps-override", appliedHz.toString())
 
         // set non-complex options
         data class Property(val preferenceName: String, val mpvOption: String)

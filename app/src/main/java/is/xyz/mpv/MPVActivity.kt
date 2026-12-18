@@ -563,12 +563,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     override fun onStart() {
         super.onStart()
         activityIsStopped = false
+        player.watchDisplay(true)
         restartStats()
     }
 
     override fun onStop() {
         super.onStop()
         activityIsStopped = true
+        player.watchDisplay(false)
         fadeHandler.removeCallbacks(statsTick)
     }
 
@@ -747,7 +749,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             if (!statsFPS || activityIsStopped || isFinishing || isDestroyed) return
             val data = MPVLib.getPropertyString("framegen-stats")
             val drops = MPVLib.getPropertyInt("frame-drop-count") ?: 0
-            binding.statsTextView.text = meter.sample(data, SystemClock.elapsedRealtime()) + "   丢帧 $drops"
+            val hz = player.display?.refreshRate?.roundToInt()
+            val target = player.requestedHz.roundToInt()
+            val info = listOfNotNull(
+                if (activeMult > 1) "${engineLabel()} ×$activeMult" else "原帧率",
+                if (target > 0) "目标 $target fps" else null,
+                hz?.let { "屏幕 $it Hz" },
+            ).joinToString("   ")
+            binding.statsTextView.text = meter.sample(data, SystemClock.elapsedRealtime()) +
+                "   丢帧 $drops\n$info"
             fadeHandler.postDelayed(this, 1000)
         }
     }
@@ -1360,26 +1370,33 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var anvilFailed = false
     private var lsfgFailed = false
     private var activeMult = 1
-    private var activeLsfg = false
+    private var activeBackend: FrameGenBackend? = null
+    private val activeLsfg get() = activeBackend?.lsfg == true
+    private val activeGpu get() = activeBackend?.gpu == true
+    private var failedMode: FrameGenBackend? = null
+    private var seenLsfgHardware: FrameGenHardware? = null
     private var generating = false
     private var vfiReason = "等待视频信息"
 
     private val anvilLog = object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
             if (!text.contains("FrameGen: ") && !text.contains("ANVIL: bypass") &&
-                !text.contains("LSFG Tier 2: unavailable")) return
+                !text.contains("LSFG Tier 2: unavailable") && !text.contains("LSFG Vulkan: unavailable")) return
             eventUiHandler.post {
                 if (isDestroyed || isFinishing || activeMult == 1) return@post
                 when {
-                    activeLsfg && text.contains("LSFG Tier 2: unavailable") -> {
+                    activeLsfg && text.contains(if (activeGpu) "LSFG Vulkan: unavailable" else "LSFG Tier 2: unavailable") -> {
+                        val reason = if (activeGpu) "LSFG GPU 不可用，请检查 DLL 着色器和 Vulkan 支持" else "LSFG NPU 不可用"
                         lsfgFailed = true
                         updateVfi()
-                        showToast(if (activeMult > 1) "LSFG 不可用，已切换至 ANVIL" else "LSFG 不可用，已恢复原帧率")
+                        showToast(reason + if (activeMult > 1) "，已切换至 ANVIL" else "，已恢复原帧率")
                     }
                     !activeLsfg && text.contains("ANVIL: bypass") -> {
+                        val gpu = activeGpu
                         anvilFailed = true
                         updateVfi()
-                        showToast("ANVIL 不可用，已恢复原帧率")
+                        showToast(if (gpu) "GPU 补帧不可用，已恢复原帧率"
+                            else "NPU 补帧不可用，已恢复原帧率")
                     }
                     text.contains("FrameGen: ${if (activeLsfg) "LSFG" else "ANVIL"} x$activeMult emitted=") -> {
                         generating = true
@@ -1394,11 +1411,27 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val w = MPVLib.getPropertyInt("video-params/w")
         val h = MPVLib.getPropertyInt("video-params/h")
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
-        val lsfg = !lsfgFailed && FrameGen.dll(this).isFile &&
-            getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false)
+        val prefs = getDefaultSharedPreferences(this)
+        val lsfgHardware = FrameGen.lsfgHardware(this)
+        if (seenLsfgHardware != lsfgHardware) {
+            seenLsfgHardware = lsfgHardware
+            lsfgFailed = false
+        }
+        val backend = FrameGenRouting.select(
+            FrameGen.hardware(this), lsfgHardware,
+            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.dll(this).isFile, lsfgFailed,
+        )
+        val lsfg = backend.lsfg
+        val requestedGpu = backend.gpu
+        if (failedMode != backend) {
+            failedMode = backend
+            anvilFailed = false
+        }
         vfiReason = when {
-            !anvilInstalled -> "缺少适配本机的补帧资源"
-            !lsfg && anvilFailed -> "补帧启动失败，已按原帧率播放"
+            Elite.available(this) == null -> "此安装包未适配本机"
+            !requestedGpu && !anvilInstalled -> "缺少适配本机的 NPU 补帧资源"
+            requestedGpu && anvilFailed -> "GPU 补帧启动失败，已按原帧率播放"
+            !lsfg && !requestedGpu && anvilFailed -> "NPU 补帧启动失败，已按原帧率播放"
             !(w == 1920 && h == 1080 || lsfg && w == 1280 && h == 720) ->
                 if (lsfg) "当前仅支持 1280 × 720 和 1920 × 1080 的视频" else "当前仅支持 1920 × 1080 的视频"
             MPVLib.getPropertyString("video-params/pixelformat") != "yuv420p" ->
@@ -1408,18 +1441,17 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             else -> ""
         }
         val mult = if (vfiReason.isEmpty()) FrameGen.multiplier(this) else 1
-        setVfi(mult, lsfg && mult > 1)
-        player.requestedHz = if (mult > 1 && fps > 0) (fps * mult).toFloat() else 0f
+        setVfi(mult, backend.takeIf { mult > 1 })
+        player.requestedHz = FrameGenRouting.requestedHz(fps, mult)
     }
 
-    private fun setVfi(mult: Int, lsfg: Boolean) {
-        if (mult != activeMult || lsfg != activeLsfg) {
-            if (activeMult > 1) MPVLib.command(arrayOf("vf", "remove", "@framegen"))
+    private fun setVfi(mult: Int, backend: FrameGenBackend?) {
+        if (mult != activeMult || backend != activeBackend) {
+            if (activeBackend != null) MPVLib.command(arrayOf("vf", "remove", "@framegen"))
             activeMult = mult
-            activeLsfg = lsfg
+            activeBackend = backend
             generating = false
-            if (mult > 1) MPVLib.command(arrayOf("vf", "add",
-                "@framegen:anvil=mult=$mult:lsfg=${if (lsfg) "yes" else "no"}"))
+            if (backend != null) MPVLib.command(arrayOf("vf", "add", backend.filter(mult)))
         }
         renderVfi()
     }
@@ -1444,9 +1476,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
+    private fun engineLabel() =
+        (if (activeLsfg) "LSFG" else "ANVIL") + (if (activeGpu) " · GPU" else " · NPU")
+
     private fun toggleVfi() {
         val restore = pauseForDialog()
-        val engine = if (activeLsfg) "LSFG" else "ANVIL"
+        val engine = engineLabel()
         val status = when {
             vfiReason.isNotEmpty() -> vfiReason
             activeMult == 1 -> "按原帧率播放"
@@ -2058,7 +2093,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 anvilFailed = false
                 lsfgFailed = false
                 player.requestedHz = 0f
-                setVfi(1, false)
+                setVfi(1, null)
             }
             MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED -> updateVfi()
         }
