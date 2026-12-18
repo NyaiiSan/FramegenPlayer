@@ -26,7 +26,6 @@ import android.os.*
 import android.preference.PreferenceManager.getDefaultSharedPreferences
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
-import android.util.DisplayMetrics
 import android.util.Rational
 import androidx.core.content.ContextCompat
 import android.view.*
@@ -42,6 +41,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -176,6 +176,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var autoRotationMode = ""
 
     private var controlsAtBottom = true
+    private var avoidCameraCutout = false
     private var showMediaTitle = false
     private var useTimeRemaining = false
 
@@ -230,21 +231,39 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             if (lockedUI) false else gestures.onTouchEvent(e)
         }
 
-        val basePadding = binding.controls.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.outside) { _, windowInsets ->
-            // Tappable system buttons need space. A transient gesture handle does not.
-            val safe = windowInsets.getInsets(WindowInsetsCompat.Type.tappableElement() or
-                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.captionBar())
-            binding.outside.updateLayoutParams<MarginLayoutParams> {
-                leftMargin = safe.left
-                topMargin = safe.top
-                rightMargin = safe.right
-            }
-            // Keep the gradient flush with the bottom even with three-button navigation.
-            binding.controls.apply {
-                setPadding(paddingLeft, paddingTop, paddingRight, maxOf(basePadding, safe.bottom))
-            }
-            WindowInsetsCompat.CONSUMED
+        player.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            gestures.setMetrics(view.width.toFloat(), view.height.toFloat())
+        }
+        // Capture XML padding once, so rotations and repeated inset dispatches don't accumulate.
+        fun View.paddingInsets() = Insets.of(paddingLeft, paddingTop, paddingRight, paddingBottom)
+        val top = binding.topControls.paddingInsets()
+        val bottom = binding.controls.paddingInsets()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.outside) { _, insets ->
+            // Bounds are reported in the current rotation. A left/right camera
+            // must not inherit the status bar's top inset in landscape.
+            val camera = insets.toWindowInsets()?.displayCutout?.let { cutout ->
+                cameraEdgeInsets(
+                    safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout()),
+                    left = !cutout.boundingRectLeft.isEmpty,
+                    top = !cutout.boundingRectTop.isEmpty,
+                    right = !cutout.boundingRectRight.isEmpty,
+                    bottom = !cutout.boundingRectBottom.isEmpty
+                )
+            } ?: Insets.NONE
+            val safe = playerControlInsets(
+                navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()),
+                tappable = insets.getInsets(WindowInsetsCompat.Type.tappableElement()),
+                caption = if (isInMultiWindowMode) insets.getInsets(WindowInsetsCompat.Type.captionBar()) else Insets.NONE,
+                cutout = camera,
+                avoidCutout = avoidCameraCutout
+            )
+            // Keep both gradients full bleed. Only the interactive content moves.
+            binding.topControls.setPadding(top.left + safe.left, top.top + safe.top,
+                top.right + safe.right, top.bottom)
+            binding.controls.setPadding(bottom.left + safe.left, bottom.top,
+                bottom.right + safe.right, maxOf(bottom.bottom, safe.bottom))
+            binding.cornerOverlays.setPadding(safe.left, safe.top, safe.right, 0)
+            insets
         }
 
         onBackPressedDispatcher.addCallback(this) {
@@ -549,6 +568,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun onResume() {
+        avoidCameraCutout = getDefaultSharedPreferences(this).getBoolean("avoid_camera_cutout", false)
+        ViewCompat.requestApplyInsets(binding.outside)
         // If we weren't actually in the background (e.g. multi window mode), don't reinitialize stuff
         if (activityIsForeground) {
             super.onResume()
@@ -1000,14 +1021,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         super.onConfigurationChanged(newConfig)
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = windowManager.currentWindowMetrics
-            gestures.setMetrics(wm.bounds.width().toFloat(), wm.bounds.height().toFloat())
-        } else @Suppress("DEPRECATION") {
-            val dm = DisplayMetrics()
-            windowManager.defaultDisplay.getRealMetrics(dm)
-            gestures.setMetrics(dm.widthPixels.toFloat(), dm.heightPixels.toFloat())
-        }
+        ViewCompat.requestApplyInsets(binding.outside)
 
         // Adjust control margins
         binding.controls.updateLayoutParams<MarginLayoutParams> {

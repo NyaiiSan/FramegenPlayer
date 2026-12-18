@@ -1,6 +1,28 @@
 package `is`.xyz.mpv
 
+import androidx.core.graphics.Insets
 import kotlin.math.roundToInt
+
+// Some devices also report safe distances on edges with no camera opening.
+internal fun cameraEdgeInsets(
+    safe: Insets, left: Boolean, top: Boolean, right: Boolean, bottom: Boolean
+) = Insets.of(
+    if (left) safe.left else 0, if (top) safe.top else 0,
+    if (right) safe.right else 0, if (bottom) safe.bottom else 0
+)
+
+// The OS has already sized the window. Only reserve space for actual navigation
+// buttons and a window caption, plus the cutout when explicitly requested.
+internal fun playerControlInsets(
+    navigation: Insets, tappable: Insets, caption: Insets, cutout: Insets, avoidCutout: Boolean
+): Insets {
+    val buttons = Insets.of(
+        minOf(navigation.left, tappable.left), 0,
+        minOf(navigation.right, tappable.right), minOf(navigation.bottom, tappable.bottom)
+    )
+    val system = Insets.max(buttons, caption)
+    return if (avoidCutout) Insets.max(system, cutout) else system
+}
 
 internal class TapSeries {
     companion object { const val INTERVAL_MS = 300L }

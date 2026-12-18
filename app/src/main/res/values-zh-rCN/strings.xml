@@ -98,6 +98,8 @@
     <string name="pref_display_media_title_summary">如果选中将在控制栏上方显示媒体标题或文件名。音频文件将总是显示标题，艺术家和专辑。</string>
 
     <string name="pref_bottom_controls_title">在屏幕底部显示控制栏</string>
+    <string name="pref_avoid_camera_cutout_title">播放控件避开摄像头</string>
+    <string name="pref_avoid_camera_cutout_summary">默认使用系统分配的显示区域。如果摄像头遮住按钮，可开启此项。视频画面不受影响。</string>
 
 
     <string name="pref_header_ui">用户界面</string>

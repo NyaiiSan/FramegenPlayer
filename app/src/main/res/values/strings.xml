@@ -128,6 +128,8 @@
     <string name="pref_display_media_title_summary">Display the title or filename of videos above the controls. Audio files will always display their metadata.</string>
 
     <string name="pref_bottom_controls_title">Show controls at bottom of screen</string>
+    <string name="pref_avoid_camera_cutout_title">Keep controls clear of the camera cutout</string>
+    <string name="pref_avoid_camera_cutout_summary">Use the area provided by the system by default. Enable if the camera covers playback controls.</string>
 
     <string name="pref_no_ui_pause_title">Continue playback during UI popups</string>
     <string name="pref_no_ui_pause_summary">Continue playback while popups are open. (e.g. during the playlist dialog)</string>

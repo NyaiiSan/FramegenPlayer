@@ -75,14 +75,17 @@
                     android:drawableStart="@drawable/fg_list" android:drawablePadding="6dp"/>
             </LinearLayout>
         </LinearLayout>
-        <TextView android:id="@+id/statsTextView" style="@style/PlayerOverlay"
-            android:layout_marginStart="16dp" android:layout_marginTop="66dp"
-            android:fontFamily="monospace" android:textSize="13sp"/>
         <TextView android:id="@+id/gestureTextView" style="@style/PlayerOverlay"
             android:layout_gravity="center" android:textSize="18sp" android:gravity="center"/>
-        <ImageButton android:id="@+id/unlockBtn" style="@style/PlayerIcon"
-            android:contentDescription="解锁" app:srcCompat="@drawable/ic_lock_open_24dp"
-            android:layout_gravity="top|end" android:layout_margin="18dp"
-            android:background="@drawable/player_pill" android:visibility="gone"/>
+        <FrameLayout android:id="@+id/cornerOverlays"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView android:id="@+id/statsTextView" style="@style/PlayerOverlay"
+                android:layout_marginStart="16dp" android:layout_marginTop="66dp"
+                android:fontFamily="monospace" android:textSize="13sp"/>
+            <ImageButton android:id="@+id/unlockBtn" style="@style/PlayerIcon"
+                android:contentDescription="解锁" app:srcCompat="@drawable/ic_lock_open_24dp"
+                android:layout_gravity="top|end" android:layout_margin="18dp"
+                android:background="@drawable/player_pill" android:visibility="gone"/>
+        </FrameLayout>
     </FrameLayout>
 </FrameLayout>

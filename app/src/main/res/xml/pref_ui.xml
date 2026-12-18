@@ -19,6 +19,13 @@
 
     <SwitchPreferenceCompat
         app:iconSpaceReserved="false"
+        android:defaultValue="false"
+        android:key="avoid_camera_cutout"
+        android:title="@string/pref_avoid_camera_cutout_title"
+        android:summary="@string/pref_avoid_camera_cutout_summary" />
+
+    <SwitchPreferenceCompat
+        app:iconSpaceReserved="false"
         android:defaultValue="true"
         android:key="bottom_controls"
         android:summary=""

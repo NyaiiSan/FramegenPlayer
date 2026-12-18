@@ -1,9 +1,35 @@
 package `is`.xyz.mpv
 
+import androidx.core.graphics.Insets
 import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackToolsTest {
+    @Test fun landscapeCameraNeverPushesControlsDown() {
+        val none = Insets.NONE
+        val statusAndCamera = Insets.of(135, 135, 135, 0)
+        for (onLeft in listOf(true, false)) {
+            val cutout = cameraEdgeInsets(statusAndCamera, left = onLeft, top = false,
+                right = !onLeft, bottom = false)
+            assertEquals(none, playerControlInsets(none, statusAndCamera, none, cutout, false))
+            val expected = if (onLeft) Insets.of(135, 0, 0, 0) else Insets.of(0, 0, 135, 0)
+            assertEquals(expected, playerControlInsets(none, statusAndCamera, none, cutout, true))
+        }
+    }
+
+    @Test fun cameraAvoidanceIsOptionalAndIndependentOfNavigation() {
+        val none = Insets.NONE
+        val portrait = Insets.of(0, 96, 0, 0)
+        val gestureBar = Insets.of(0, 0, 0, 48)
+        val buttons = Insets.of(0, 0, 0, 120)
+        assertEquals(none, playerControlInsets(gestureBar, portrait, none, portrait, false))
+        assertEquals(portrait, playerControlInsets(gestureBar, portrait, none, portrait, true))
+        assertEquals(buttons, playerControlInsets(buttons, buttons, none, portrait, false))
+        // The OS already excluded the camera. A new dispatch must not restore old padding.
+        val caption = Insets.of(0, 54, 0, 0)
+        assertEquals(caption, playerControlInsets(none, portrait, caption, none, true))
+    }
+
     @Test fun onlyCompletedDoubleTapTogglesPlayback() {
         val taps = TapSeries()
         for (zone in -1..1) {
