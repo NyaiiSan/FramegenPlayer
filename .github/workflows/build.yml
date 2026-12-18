@@ -32,7 +32,7 @@ jobs:
           java-version: '17'
       - name: Validate and restore pinned release signing key
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -45,7 +45,7 @@ jobs:
             fi
           done
           install -d -m 700 "$RUNNER_TEMP/signing"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/framegen-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/framegen-release.keystore"
           chmod 600 "$RUNNER_TEMP/signing/framegen-release.keystore"
           test -s "$RUNNER_TEMP/signing/framegen-release.keystore"
           echo "Pinned release signing key restored."
