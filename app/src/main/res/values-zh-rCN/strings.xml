@@ -86,10 +86,8 @@
     <string name="pref_hardware_decoding_summary">选择此项将在回退到软件解码之前尝试硬件解码</string>
 
     <string name="pref_frame_generation_hardware_title">ANVIL 补帧硬件</string>
-    <string name="pref_frame_generation_hardware_summary">选择 ANVIL 使用 NPU 或 GPU 补帧。3×/4× 的其余中间帧由 GPU 生成。</string>
 
     <string name="pref_lsfg_hardware_title">LSFG 补帧硬件</string>
-    <string name="pref_lsfg_hardware_summary">选择 LSFG 引擎运行的硬件。NPU 使用 Hexagon Tier 2 和 Lossless.dll；当前工程没有 LSFG 原生 GPU 着色器管线，GPU 会改用不加载 LSFG 权重的 ANVIL Vulkan 后端。</string>
 
     <string name="pref_background_play_title">后台播放</string>
     <string name="pref_background_play_summary">何时在后台自动恢复播放</string>

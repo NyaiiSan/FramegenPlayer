@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -78,6 +79,30 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)
         self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 6)
         self.assertTrue((mpv / "video/filter/lsfg_pipeline.h").is_file())
+
+    def test_frame_generation_hardware_lists_have_selectable_entries(self):
+        root = Path(__file__).resolve().parents[1]
+        android = "{http://schemas.android.com/apk/res/android}"
+        app = "{http://schemas.android.com/apk/res-auto}"
+        pref = ET.parse(root / "app/src/main/res/xml/pref_general.xml").getroot()
+        by_key = {node.get(android + "key"): node for node in pref}
+        for key, entries in {
+            "framegen_hardware": "frame_generation_hardware_entries",
+            "framegen_lsfg_hardware": "lsfg_hardware_entries",
+        }.items():
+            node = by_key[key]
+            # AppCompat's Material dialog loses its single-choice list when a
+            # dialogMessage is supplied alongside it. Keep these lists plain.
+            self.assertIsNone(node.get(android + "dialogMessage"))
+            self.assertIsNone(node.get(app + "dialogMessage"))
+            self.assertIsNone(node.get(app + "useSimpleSummaryProvider"))
+            self.assertEqual(node.get(android + "entries"), f"@array/{entries}")
+            self.assertEqual(node.get(android + "entryValues"), "@array/frame_generation_hardware_values")
+            arrays = ET.parse(root / "app/src/main/res/values/arrays.xml").getroot()
+            labels = arrays.find(f"./string-array[@name='{entries}']")
+            values = arrays.find("./string-array[@name='frame_generation_hardware_values']")
+            self.assertGreaterEqual(len(labels), 2)
+            self.assertEqual(len(labels), len(values))
 
 
 if __name__ == "__main__":

@@ -42,8 +42,6 @@
     <ListPreference
         android:defaultValue="npu"
         app:iconSpaceReserved="false"
-        app:useSimpleSummaryProvider="true"
-        app:dialogMessage="@string/pref_frame_generation_hardware_summary"
         android:key="framegen_hardware"
         android:entries="@array/frame_generation_hardware_entries"
         android:entryValues="@array/frame_generation_hardware_values"
@@ -52,8 +50,6 @@
     <ListPreference
         android:defaultValue="npu"
         app:iconSpaceReserved="false"
-        app:useSimpleSummaryProvider="true"
-        app:dialogMessage="@string/pref_lsfg_hardware_summary"
         android:key="framegen_lsfg_hardware"
         android:entries="@array/lsfg_hardware_entries"
         android:entryValues="@array/frame_generation_hardware_values"
