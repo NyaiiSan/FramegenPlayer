@@ -1,35 +1,73 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:fillViewport="true" android:background="#101519">
+    android:background="?attr/colorSurface" android:fillViewport="true">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:padding="28dp" android:gravity="center" android:orientation="vertical">
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="FrameGen" android:textSize="34sp" android:textStyle="bold"
-            android:textColor="#F2F7FA" />
-        <TextView android:id="@+id/device" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginTop="8dp"
-            android:textColor="#7CDFBB" android:textSize="15sp"/>
-        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="28dp" android:layout_marginBottom="8dp"
-            android:text="选择视频来源" android:textColor="#CBD7DA" android:textSize="15sp"/>
-        <Button android:id="@+id/local" android:layout_width="match_parent"
-            android:layout_height="60dp" android:text="打开本地视频" android:textColor="#101519"
-            android:backgroundTint="#7CDFBB"/>
+        android:padding="20dp" android:orientation="vertical">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <Button android:id="@+id/smb" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="60dp" android:text="SMB 共享" android:backgroundTint="#29333B"/>
-            <Button android:id="@+id/webdav" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="60dp" android:text="WebDAV" android:textAllCaps="false"
-                android:backgroundTint="#29333B"/>
+            android:gravity="center_vertical" android:layout_marginBottom="20dp">
+            <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:text="@string/framegen_name" android:textAppearance="?attr/textAppearanceHeadlineMedium"/>
+            <com.google.android.material.button.MaterialButton android:id="@+id/settings"
+                style="@style/Widget.Material3.Button.IconButton"
+                android:layout_width="48dp" android:layout_height="48dp"
+                android:contentDescription="播放设置" app:icon="@drawable/round_settings_24"/>
+        </LinearLayout>
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Material3.CardView.Filled"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            app:cardBackgroundColor="?attr/colorSurfaceContainer" app:cardCornerRadius="24dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:padding="16dp">
+                <TextView android:id="@+id/device" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textAppearance="?attr/textAppearanceLabelLarge" android:textColor="?attr/colorPrimary"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center_vertical" android:layout_marginVertical="4dp">
+                    <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                        android:text="补帧倍率" android:textAppearance="?attr/textAppearanceTitleMedium"/>
+                    <Button android:id="@+id/engine" style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:contentDescription="选择补帧引擎"/>
+                </LinearLayout>
+                <com.google.android.material.button.MaterialButtonToggleGroup android:id="@+id/rates"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    app:selectionRequired="true" app:singleSelection="true">
+                    <Button android:id="@+id/rate1" style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
+                        android:paddingHorizontal="0dp" android:text="关闭"/>
+                    <Button android:id="@+id/rate2" style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
+                        android:paddingHorizontal="0dp" android:text="2×"/>
+                    <Button android:id="@+id/rate3" style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
+                        android:paddingHorizontal="0dp" android:text="3×"/>
+                    <Button android:id="@+id/rate4" style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
+                        android:paddingHorizontal="0dp" android:text="4×"/>
+                </com.google.android.material.button.MaterialButtonToggleGroup>
+                <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp" android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant"/>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+        <Button android:id="@+id/local" android:layout_width="match_parent"
+            android:layout_height="64dp" android:layout_marginTop="16dp" android:text="打开本地视频"
+            app:icon="@drawable/round_play_arrow_24" app:iconGravity="textStart"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/smb" style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp" android:layout_weight="1" android:layout_marginEnd="6dp"
+                android:layout_height="56dp" android:text="SMB 共享"/>
+            <Button android:id="@+id/webdav" style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="6dp"
+                android:layout_height="56dp" android:text="WebDAV"/>
         </LinearLayout>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="18dp" android:lineSpacingExtra="4dp"
-            android:text="ANVIL 2× 补帧适用于 1920×1080 的 H.264 SDR 视频。播放时轻触 VFI 可以切换，其他片源按原帧率播放。"
-            android:textColor="#B3C1C9" android:textSize="14sp"/>
-        <Button android:id="@+id/settings" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:layout_marginTop="24dp"
-            style="@style/Widget.AppCompat.Button.Borderless" android:text="播放设置"
-            android:textColor="#7CDFBB"/>
+            android:layout_marginTop="24dp" android:layout_marginBottom="12dp"
+            android:textAppearance="?attr/textAppearanceTitleLarge" android:text="收藏夹"/>
+        <LinearLayout android:id="@+id/favorites" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical"/>
+        <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textAppearance="?attr/textAppearanceBodyMedium" android:textColor="?attr/colorOnSurfaceVariant"
+            android:text="连接 SMB 或 WebDAV 时勾选「加入收藏夹」，下次点一下就能打开。"/>
     </LinearLayout>
 </ScrollView>

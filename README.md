@@ -1,6 +1,6 @@
 # FrameGen Player
 
-基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。播放器通过 FFmpeg 软解获取运动矢量，Vulkan 对齐画面，Qualcomm QNN HTP 运行 ANVIL-S INT8 模型，最后由 GPU 合成中间帧。
+基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。默认通过 FFmpeg 软解、Vulkan 运动补偿和 QNN HTP 上的 ANVIL-S 模型生成中间帧。也可以导入自己的模型，试用 DroidDeck 同源的 LSFG Hexagon Tier 2。
 
 ## 手动构建
 
@@ -17,7 +17,7 @@
 
 按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备不开放主界面播放入口。
 
-工作流只读仓库，无需填写 NAS 凭证、签名密码或其他仓库 Secrets。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
+工作流只读仓库，无需填写 NAS 凭证、签名密码或其他仓库 Secrets。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
 
 这是测试包。每个干净的 GitHub 托管运行器可能生成不同的调试签名。安装更新提示签名冲突时，卸载旧包会删除应用设置。正式发布前应设置稳定的签名密钥，并核对依赖和 Qualcomm SDK 的分发条件。
 
@@ -26,29 +26,46 @@
 - **本地**通过系统文件选择器打开视频。
 - **SMB** 输入 `smb://192.168.1.20/Movies` 或 `smb://nas:445/Movies/电影`。支持 SMB2/3、访客或用户名密码，可使用 `域名\用户名`。需要填写共享名，不做局域网扫描。
 - **WebDAV** 输入目录地址，例如 `https://nas.example.org/remote.php/dav/files/alice/`。支持匿名和 HTTPS Basic 认证。使用账户时需要受系统信任的 HTTPS 证书。匿名 HTTP 仅适合受信任的网络。服务端须支持 `PROPFIND Depth: 1`、字节 Range 请求和带完整文件长度的 `206 Content-Range`。请使用最终目录地址，客户端不跟随重定向。
-- 打开文件夹后选择视频，支持返回上级目录。网络文件通过 Android 只读代理文件描述符交给 mpv，按需读取并缓存 1 MiB 窗口。账号密码只在本次会话内使用，不保存在偏好设置或传给 mpv。当前版本不保存连接配置、远程播放位置，不支持掉线后自动重连。
+- 打开文件夹后选择视频，支持返回上级目录。网络文件通过 Android 只读代理文件描述符交给 mpv，按需读取并缓存 1 MiB 窗口。未收藏时，账号和密码只用于本次连接。
+- **收藏夹** 在连接框勾选「加入收藏夹」，可填自定义名称。首次读取成功后保存。也可以进入子文件夹后选择「收藏此处」。点首页收藏直接打开，点「管理」编辑或移除。编辑时仅当地址和用户名都未变，密码留空才会沿用原密码。
+- 收藏名称、路径、账户和密码使用 Android Keystore 中的 AES 密钥和 GCM 加密，保存在应用私有的免备份目录，卸载或清空应用数据会丢失。设备已解锁时，打开播放器即可访问收藏的共享。远程播放位置和断线自动重连暂不支持。
+- **外观** 首页、网络弹窗及设置使用 Material 3，跟随系统深浅色。支持动态色的系统默认应用壁纸配色，可在「设置 → 常规 → 莫奈动态色彩」关闭。视频画面保留原色，进度条和倍率等控件使用强调色。
 
-## 补帧范围
+## 补帧
 
-首版针对 **1920×1080、H.264、8-bit YUV420P、SDR、约 24–30 fps**。符合条件时默认请求 2× 补帧。轻触播放器中的 **VFI** 切换。绿色表示已请求开启，不能作为 NPU 实际执行的证据。其他可解码视频按原帧率播放。硬解码路径无法提供本滤镜需要的运动矢量，默认使用软解。
+首页可以选择关闭、2×、3×、4×，默认 ANVIL 2×。播放时点 VFI 或倍率可切换并记住设置。倍率旁的省略号表示尚未收到生成记录。滤镜确认输出中间帧后显示倍率。点开菜单可以查看当前引擎状态、mpv 估算的滤镜帧率和屏幕刷新率。估算值和系统刷新率都不能证明所有中间帧均已上屏。
 
-跳过缺少运动矢量、涉及 B 帧、时间戳跳变或不支持的帧。含大量 B 帧的影片可能很少出现补帧，无法保证恒定 60 fps。NPU 或 Vulkan 初始化失败时保留原画面。模型自动量化使用上游两个视频片段的相邻 RGB 帧作为初始校准集，和论文的预对齐训练集有差别。画质、功耗和持续性能仍需实测。
+| 路径 | 输入 | 实现 |
+| --- | --- | --- |
+| ANVIL | 1920×1080 | 正常 P 帧使用编码运动矢量，B 帧或缺少矢量时对相邻画面做分块运动估计。每对帧用 QNN 计算一次中点，3× 和 4× 的其他时刻由原帧、中点和 Vulkan 平滑后的运动场进行分块运动补偿。 |
+| LSFG Tier 2（实验） | 1280×720 或 1920×1080 | 将软解帧转换为 RGBA 共享缓冲，按原始宽高的 80% 估计运动。Hexagon 在每个目标时间点合成画面，再转换回 YUV 交给 mpv。首次启动和跳转后需预热。 |
+
+两条路径面向逐行、8 位 YUV420P、SDR、约 24–30 fps 的横屏视频。使用软解，固定色彩转换以 BT.709 有限范围为基准。切镜检测、缺失时间戳、时间跳变等会让相应区间保留原帧。30 fps 选择 2×、3×、4× 时分别以 60、90、120 fps 为目标，24 fps 对应 48、72、96 fps。应用向系统申请刷新率，实际结果受系统策略、屏幕、解码、推理吞吐及温度影响。高倍率出现卡顿或重影时建议降至 2×。
+
+### 使用 LSFG
+
+1. 在首页点「ANVIL ▾」，选择「导入 Lossless.dll」。使用自己持有的 Lossless Scaling 文件，最大 64 MiB。仅在本地解析模型数据，不执行 Windows DLL。请勿提交或上传此文件。
+2. 第一次播放时，服务准备模型并检测 FastRPC 和 Tier 2 能力。首次准备期间保留原帧。导入成功仅表示已复制文件。模型不兼容、DSP 不开放、映射失败或调用超时时尝试回到 ANVIL，720p 等 ANVIL 不支持的输入按原帧率播放。
+3. 从相同菜单切换引擎，更换 DLL 或删除应用内副本和参数缓存。
+
+接入参考 [DroidDeck #3674](https://github.com/Droid-Deck/DroidDeck/pull/3674) 和 [#3999](https://github.com/Droid-Deck/DroidDeck/pull/3999)。本项目复用其底层 LSFG 引擎，由 mpv 负责视频时钟和显示，不依赖游戏窗口或系统注入。能使用 QNN 的手机仍可能拒绝运行自定义 DSP 模块。没有针对具体机型的上屏帧率承诺。
 
 ## 验证
 
-1. 先播放一段无 B 帧的 1080p H.264 30 fps 视频。分别从本地、SMB、WebDAV 打开同一文件，尝试拖动、暂停恢复、切换 VFI 和退出重开。
-2. 连接开发设备，使用 `adb logcat -s mpv` 查找 `QNN HTP ready`、`qnn=1`、有效运动矢量和 `ANVIL[GPU/Q/async]` 的 P3 推理计时。检查是否有 `ANVIL: bypass` 或 QNN 错误。
-3. 对照含 B 帧样片、720p、HEVC、10-bit 和 4K，确认不支持的帧不会进入固定尺寸模型。连续播放 30 分钟检查真实呈现时间、温升及音画同步。另测错误密码、服务器断开和不支持 Range 的 WebDAV。
-4. [可行性评估](Android-NPU-Framegen.md) 中的性能是论文数据。开发基线已改为上表的 Elite 系列。
+1. 本地、SMB 和 WebDAV 分别播放同一段 1080p 30 fps 横移视频，查看各倍率下的运动、音画同步和掉帧。再测 24 fps、含 B 帧、快速切镜、暂停恢复、跳转、连续播放和退出。
+2. 在 `adb logcat -s mpv` 中查找 `FrameGen: ANVIL` 或 `FrameGen: LSFG`。其中 `emitted` 为已输出的中间帧数，`input` 为输入帧数，`estimated` 为 ANVIL 使用画面估计的帧对数。检查 `ANVIL: bypass` 和 `LSFG Tier 2: unavailable`。持续播放 30 分钟还需单独测实际呈现间隔、温升和电量。
+3. 收藏子目录后完全退出应用再打开，验证一键访问、修改密码、移除和错误密码不覆盖原收藏。测试深色模式、动态配色开关和横竖屏。
+4. [早期可行性评估](Android-NPU-Framegen.md) 使用论文数据。当前构建基线为上述 Elite 系列。
 
 ## 开发
 
 Android 层需要 JDK 17 和 Android SDK 35。运行 `./gradlew :app:testDefaultDebugUnitTest` 及 `python3 ci/test_build.py`。直接用 Gradle 只能检查应用层，完整安装包还需要原生播放器、厂商库和模型。
 
-完整构建使用 Ubuntu 24.04 x86_64、Docker、Android SDK 和 NDK r29。以 [手动工作流](.github/workflows/build.yml) 的步骤为准。对应工具全部就绪后，在干净的检出目录运行以下命令。
+完整构建使用 Ubuntu 24.04 x86_64、Clang/LLD 18、Docker、Android SDK 和 NDK r29。以 [手动工作流](.github/workflows/build.yml) 的步骤为准。对应工具全部就绪后，在干净的检出目录运行以下命令。
 
 ```bash
 export FRAMEGEN_GROUP=elite
+bash ci/lsfg.sh
 bash ci/prepare.sh
 export QAIRT_SDK_ROOT="$PWD/.local/ci/qairt/2.42.0.251225"
 bash ci/build.sh
@@ -58,4 +75,4 @@ bash ci/build.sh
 
 ## 来源
 
-保留 [mpv-android 许可证](LICENSE) 和原始 [ANVIL 滤镜版权声明](anvil/filter/vf_anvil.c)。算法及模型请参阅 [ANVIL 研究仓库](https://github.com/NihilDigit/anvil) 和 [论文](https://arxiv.org/abs/2603.26835)。本项目使用了上游 mpv、FFmpeg、SMBJ、OkHttp 和 Qualcomm QAIRT 等独立组件。各组件适用各自许可，FFmpeg 构建配置开启了 GPL 和 version3。
+保留 [mpv-android 许可证](LICENSE) 和原始 [ANVIL 滤镜版权声明](anvil/filter/vf_anvil.c)。算法及模型请参阅 [ANVIL 研究仓库](https://github.com/NihilDigit/anvil) 和 [论文](https://arxiv.org/abs/2603.26835)。LSFG 使用 [lsfg-hexagon](https://github.com/daniel-h-0/lsfg-hexagon)，构建时一并打包其许可证和第三方声明。界面参考 [v2rayNG 的动态色开关](https://github.com/2dust/v2rayNG/pull/6067)。本项目使用了上游 mpv、FFmpeg、SMBJ、OkHttp 和 Qualcomm QAIRT 等独立组件。各组件适用各自许可，FFmpeg 构建配置开启了 GPL 和 version3。

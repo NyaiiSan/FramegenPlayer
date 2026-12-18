@@ -258,6 +258,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         binding = PlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (getDefaultSharedPreferences(this).getBoolean("material_you_theming", true) &&
+            com.google.android.material.color.DynamicColors.isDynamicColorAvailable()) {
+            val accent = getColor(android.R.color.system_accent1_200)
+            binding.playbackSeekbar.progressTintList = ColorStateList.valueOf(accent)
+            binding.playbackSeekbar.thumbTintList = ColorStateList.valueOf(accent)
+            binding.toggleVfiBtn.setTextColor(accent)
+            binding.statsTextView.setTextColor(accent)
+        }
 
         // Init controls to be hidden and view fullscreen
         hideControls()
@@ -1299,44 +1307,107 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private val remoteFiles = mutableListOf<android.os.ParcelFileDescriptor>()
     private var anvilInstalled = false
     private var anvilFailed = false
-    private var vfiWanted = true
-    private var vfiEnabled = false
+    private var lsfgFailed = false
+    private var activeMult = 1
+    private var activeLsfg = false
+    private var generating = false
+    private var vfiReason = "等待视频信息"
+
     private val anvilLog = object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
-            if (text.contains("ANVIL: bypass")) eventUiHandler.post {
-                if (!isDestroyed && vfiEnabled) {
-                    anvilFailed = true
-                    updateVfi()
-                    showToast("补帧不可用，已恢复原帧率")
+            if (!text.contains("FrameGen: ") && !text.contains("ANVIL: bypass") &&
+                !text.contains("LSFG Tier 2: unavailable")) return
+            eventUiHandler.post {
+                if (isDestroyed || isFinishing || activeMult == 1) return@post
+                when {
+                    activeLsfg && text.contains("LSFG Tier 2: unavailable") -> {
+                        lsfgFailed = true
+                        updateVfi()
+                        showToast(if (activeMult > 1) "LSFG 不可用，已切换至 ANVIL" else "LSFG 不可用，已恢复原帧率")
+                    }
+                    !activeLsfg && text.contains("ANVIL: bypass") -> {
+                        anvilFailed = true
+                        updateVfi()
+                        showToast("ANVIL 不可用，已恢复原帧率")
+                    }
+                    text.contains("FrameGen: ${if (activeLsfg) "LSFG" else "ANVIL"} x$activeMult emitted=") -> {
+                        generating = true
+                        renderVfi()
+                    }
                 }
             }
         }
     }
 
     private fun updateVfi() {
-        val eligible = anvilInstalled && !anvilFailed &&
-            MPVLib.getPropertyString("video-format") == "h264" &&
-            MPVLib.getPropertyInt("video-params/w") == 1920 &&
-            MPVLib.getPropertyInt("video-params/h") == 1080 &&
-            MPVLib.getPropertyString("video-params/pixelformat") == "yuv420p" &&
-            MPVLib.getPropertyString("video-params/gamma") !in setOf("pq", "hlg") &&
-            (MPVLib.getPropertyDouble("container-fps") ?: 0.0) <= 31.0
-        binding.toggleVfiBtn.isEnabled = eligible
-        setVfi(eligible && vfiWanted)
+        val w = MPVLib.getPropertyInt("video-params/w")
+        val h = MPVLib.getPropertyInt("video-params/h")
+        val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
+        val lsfg = !lsfgFailed && FrameGen.dll(this).isFile &&
+            getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false)
+        vfiReason = when {
+            !anvilInstalled -> "本机未安装匹配的 NPU 资源"
+            !lsfg && anvilFailed -> "ANVIL 初始化或推理失败"
+            !(w == 1920 && h == 1080 || lsfg && w == 1280 && h == 720) ->
+                if (lsfg) "LSFG 仅支持 720p 和 1080p" else "ANVIL 仅支持 1920 × 1080"
+            MPVLib.getPropertyString("video-params/pixelformat") != "yuv420p" -> "需要软解 8 位 YUV420P"
+            MPVLib.getPropertyString("video-params/gamma") in setOf("pq", "hlg") -> "HDR 按原帧率播放"
+            fps > 31.0 -> "高帧率视频按原帧率播放"
+            else -> ""
+        }
+        val mult = if (vfiReason.isEmpty()) FrameGen.multiplier(this) else 1
+        setVfi(mult, lsfg && mult > 1)
+        player.requestedHz = if (mult > 1 && fps > 0) (fps * mult).toFloat() else 0f
     }
 
-    private fun setVfi(enabled: Boolean) {
-        if (enabled != vfiEnabled) {
-            vfiEnabled = enabled
-            MPVLib.command(if (enabled) arrayOf("vf", "add", "@framegen:anvil")
-                           else arrayOf("vf", "remove", "@framegen"))
+    private fun setVfi(mult: Int, lsfg: Boolean) {
+        if (mult != activeMult || lsfg != activeLsfg) {
+            if (activeMult > 1) MPVLib.command(arrayOf("vf", "remove", "@framegen"))
+            activeMult = mult
+            activeLsfg = lsfg
+            generating = false
+            if (mult > 1) MPVLib.command(arrayOf("vf", "add",
+                "@framegen:anvil=mult=$mult:lsfg=${if (lsfg) "yes" else "no"}"))
         }
-        binding.toggleVfiBtn.setTextColor(if (enabled) 0xFF7CDFBB.toInt() else 0xFF888888.toInt())
+        renderVfi()
+    }
+
+    private fun renderVfi() {
+        binding.toggleVfiBtn.apply {
+            isEnabled = true
+            text = when {
+                activeMult == 1 -> "VFI"
+                !generating -> "$activeMult×…"
+                else -> "$activeMult×"
+            }
+            alpha = if (generating) 1f else 0.75f
+            contentDescription = "补帧倍率 $text"
+        }
     }
 
     private fun toggleVfi() {
-        vfiWanted = !vfiWanted
-        updateVfi()
+        val restore = pauseForDialog()
+        val engine = if (activeLsfg) "LSFG" else "ANVIL"
+        val status = when {
+            vfiReason.isNotEmpty() -> vfiReason
+            activeMult == 1 -> "原帧率"
+            generating -> "$engine 已输出中间帧"
+            else -> "$engine 等待输出"
+        }
+        val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
+        val choices = (1..4).map {
+            val label = if (it == 1) "关闭" else "$it×"
+            if (fps > 0) "$label     ${(fps * it).roundToInt()} fps 目标" else label
+        }
+        val estimated = player.estimatedVfFps?.takeIf { it.isFinite() && it > 0 }?.roundToInt()
+        val refresh = player.display?.refreshRate?.roundToInt()
+        val summary = listOfNotNull(estimated?.let { "滤镜约 $it fps" }, refresh?.let { "屏幕 $it Hz" })
+        AlertDialog.Builder(this).setTitle((listOf(status) + summary.joinToString(" · ")).joinToString("\n"))
+            .setSingleChoiceItems(choices.toTypedArray(), FrameGen.multiplier(this) - 1) { d, index ->
+                getDefaultSharedPreferences(this).edit().putInt(FrameGen.MULT, index + 1).apply()
+                updateVfi()
+                d.dismiss()
+            }.setOnDismissListener { restore() }.show()
     }
 
     private fun pickSpeed() {
@@ -1950,7 +2021,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         when (eventId) {
             MpvEvent.MPV_EVENT_START_FILE -> {
                 anvilFailed = false
-                setVfi(false)
+                lsfgFailed = false
+                player.requestedHz = 0f
+                setVfi(1, false)
             }
             MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED -> updateVfi()
         }

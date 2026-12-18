@@ -207,7 +207,7 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize"
             android:screenOrientation="unspecified"
-            android:theme="@style/FilePickerTheme.NoActionBar"
+            android:theme="@style/FrameGenTheme"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

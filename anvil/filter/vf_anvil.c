@@ -16,9 +16,8 @@
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
  *
  * ---
- * Three-accelerator pipeline (CPU + Vulkan GPU + QNN HTP INT8) for
- * real-time 1080p frame doubling via codec MV prealignment.
- * Usage: --vf=anvil
+ * FrameGen: ANVIL midpoint + motion compensation or LSFG Hexagon Tier 2.
+ * Usage: --vf=anvil=mult=3:lsfg=no
  */
 
 // ====================================================================
@@ -47,6 +46,9 @@
 #include "filters/user_filters.h"
 #include "video/mp_image.h"
 #include "video/img_format.h"
+#include "options/m_option.h"
+#include "framegen.h"
+#include "lsfg_video.h"
 
 // QNN headers (compile-time types only; runtime via dlopen)
 #include "QNN/QnnInterface.h"
@@ -1336,7 +1338,7 @@ static inline void rgb_to_y_row_neon(const float *r_row, const float *g_row,
 static void *phase4_thread_fn(void *arg)
 {
     struct phase4_args *a = (struct phase4_args *)arg;
-    const int W = a->W, H = a->H;
+    const int W = a->W;
 
     // We need temporary RGB rows for chroma subsampling (2x2 averaging).
     // Process rows and write Y immediately. For U/V, we accumulate over pairs.
@@ -2033,7 +2035,13 @@ enum anvil_state {
     STATE_HAVE_CURR,     // interpolated already output, output stored curr next
 };
 
+struct fg_opts { int mult; bool lsfg; };
+
 struct priv {
+    int mult, next, count, emitted, estimated;
+    bool lsfg;
+    struct lsfg_video service;
+    struct mp_image *generated[3];
     enum anvil_state state;
     int frame_count;
     int log_interval;  // 30=default (1/s), change to 1 for full-frame paper bench
@@ -2102,9 +2110,6 @@ struct priv {
     } pend[2];
     int pend_cur;                     // slot that start_interpolation writes to (0 or 1)
 
-    // For overlap: saved curr frame from previous pair
-    struct mp_frame overlap_curr;
-    int overlap_active;               // 1 = overlap path, output overlap_curr in HAVE_CURR
 };
 
 static void free_workspace(struct priv *p)
@@ -2253,7 +2258,7 @@ static void start_interpolation(struct priv *p, struct mp_filter *f,
 
     // ---- Phase 1a: CPU ZOH + downsample -> SSBO mapped memory ----
     t_phase = get_time_ms();
-    zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
+    if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
     int dH, dW;
     downsample(p->flow_x, p->vk.sm_fx_a_ptr, H, W, PA_DS, &dH, &dW);
     downsample(p->flow_y, p->vk.sm_fy_a_ptr, H, W, PA_DS, &dH, &dW);
@@ -2474,7 +2479,7 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
 
         // ---- Phase 1a: CPU ZOH + downsample -> SSBO mapped memory ----
         t_phase = get_time_ms();
-        zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
+        if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
 
         // Downsample to 1/4 res directly into SSBO mapped pointers
         int dH, dW;
@@ -2580,7 +2585,8 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
             if (err == QNN_SUCCESS) {
                 qnn_ok = 1;
             } else {
-                MP_WARN(f, "QNN: graphExecute failed (0x%lx), using blend only\n",
+                p->qnn.ready = 0;
+                MP_WARN(f, "ANVIL: bypass, graphExecute failed (0x%lx)\n",
                         (unsigned long)err);
             }
         }
@@ -2674,7 +2680,7 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
 
         // ---- Phase 1: Build dense flow from MVs + prealign v2 ----
         t_phase = get_time_ms();
-        zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
+        if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
         run_prealign_v2(p, W, H);
         double t_p1 = get_time_ms() - t_phase;
 
@@ -2741,7 +2747,8 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
             if (err == QNN_SUCCESS) {
                 qnn_ok = 1;
             } else {
-                MP_WARN(f, "QNN: graphExecute failed (0x%lx), using blend only\n",
+                p->qnn.ready = 0;
+                MP_WARN(f, "ANVIL: bypass, graphExecute failed (0x%lx)\n",
                         (unsigned long)err);
             }
         }
@@ -2800,84 +2807,128 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
 // Section 10: Frame doubling state machine
 // ====================================================================
 
+static void clear_outputs(struct priv *p)
+{
+    for (int i = 0; i < 3; i++)
+        mp_image_unrefp(&p->generated[i]);
+    p->next = p->count = 0;
+}
+
+static void expand_midpoint(struct priv *p, struct mp_image *mid)
+{
+    struct mp_image *curr = p->stored_curr.data;
+    if (!mid || !p->qnn.ready) {
+        mp_image_unrefp(&mid);
+        return;
+    }
+    for (int k = 1; k < p->mult; k++) {
+        if (2*k == p->mult) {
+            p->generated[k-1] = mp_image_new_ref(mid);
+        } else {
+            struct mp_image *src = 2*k < p->mult ? p->prev : curr;
+            struct mp_image *img = mp_image_alloc(curr->imgfmt, curr->w, curr->h);
+            if (img) {
+                mp_image_copy_attributes(img, curr);
+                for (int c = 0; c < 3; c++)
+                    fg_warp(img->planes[c], img->stride[c], src->planes[c], src->stride[c],
+                            mid->planes[c], mid->stride[c], curr->w >> !!c, curr->h >> !!c,
+                            c ? 2 : 1, p->vk.sm_fx_b_ptr, p->vk.sm_fy_b_ptr, (float)k/p->mult);
+            }
+            p->generated[k-1] = img;
+        }
+        if (!p->generated[k-1]) {
+            clear_outputs(p);
+            mp_image_unrefp(&mid);
+            return;
+        }
+    }
+    mp_image_unrefp(&mid);
+    p->count = p->mult - 1;
+}
+
 static void f_process(struct mp_filter *f)
 {
     struct priv *p = f->priv;
-
-    // --- STATE_HAVE_INTERP: output interpolated frame (cold path only, first pair) ---
-    if (p->state == STATE_HAVE_INTERP) {
-        if (!mp_pin_in_needs_data(f->ppins[1]))
-            return;
-
-        struct mp_image *out;
-        int slot = p->pend_cur;
-        if (p->pend[slot].active) {
-            out = finish_interpolation(p, f, slot);
-        } else {
-            out = p->interp;
+    // Do not read another input until all synthetic timestamps and the real
+    // frame have left the filter. This also drains the last pair before EOF.
+    if (p->state != STATE_NEED_INPUT) {
+        if (!mp_pin_in_needs_data(f->ppins[1])) return;
+        if (p->state == STATE_HAVE_INTERP) {
+            struct mp_image *mid = p->pend[p->pend_cur].active
+                ? finish_interpolation(p, f, p->pend_cur) : p->interp;
             p->interp = NULL;
+            expand_midpoint(p, mid);
+            p->state = STATE_HAVE_CURR;
         }
-        mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, out));
-
-        // Now output the stored original curr frame next
-        p->state = STATE_HAVE_CURR;
-        mp_filter_internal_mark_progress(f);
-        return;
-    }
-
-    // --- STATE_HAVE_CURR: output stored original curr frame (PTS = later) ---
-    if (p->state == STATE_HAVE_CURR) {
-        if (!mp_pin_in_needs_data(f->ppins[1]))
+        struct mp_image *curr = p->stored_curr.data;
+        if (p->next < p->count) {
+            struct mp_image *out = p->generated[p->next];
+            p->generated[p->next++] = NULL;
+            out->pts = fg_time(p->prev->pts, curr->pts, p->next, p->mult);
+            out->pkt_duration = (curr->pts - p->prev->pts) / p->mult;
+            // Preserve the source's nominal FPS across the whole chain.
+            // Alternating it can force downstream filters to reconfigure.
+            out->nominal_fps = curr->nominal_fps;
+            mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, out));
+            if (++p->emitted == 1 || p->emitted % 60 == 0)
+                MP_INFO(f, "FrameGen: %s x%d emitted=%d input=%d estimated=%d\n",
+                        p->lsfg ? "LSFG" : "ANVIL", p->mult, p->emitted,
+                        p->frame_count, p->estimated);
             return;
-
-        if (p->overlap_active) {
-            mp_pin_in_write(f->ppins[1], p->overlap_curr);
-            p->overlap_curr = (struct mp_frame){0};
-            p->overlap_active = 0;
-        } else {
-            mp_pin_in_write(f->ppins[1], p->stored_curr);
-            p->stored_curr = (struct mp_frame){0};
         }
+        mp_image_unrefp(&p->prev);
+        p->prev = mp_image_new_ref(curr);
+        mp_pin_in_write(f->ppins[1], p->stored_curr);
+        p->stored_curr = (struct mp_frame){0};
         p->state = STATE_NEED_INPUT;
+        p->count = p->next = 0;
         return;
     }
-
-    // --- STATE_NEED_INPUT: read a frame from input ---
-    if (!mp_pin_can_transfer_data(f->ppins[1], f->ppins[0]))
-        return;
-
+    if (!mp_pin_can_transfer_data(f->ppins[1], f->ppins[0])) return;
     struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
-
-    if (mp_frame_is_signaling(frame)) {
-        // Drain any in-flight HTP work
-        for (int s = 0; s < 2; s++) {
-            if (p->pend[s].active) {
-                struct mp_image *orphan = finish_interpolation(p, f, s);
-                mp_image_unrefp(&orphan);
-            }
-        }
-        mp_pin_in_write(f->ppins[1], frame);
-        return;
-    }
     if (frame.type != MP_FRAME_VIDEO) {
+        mp_image_unrefp(&p->prev);
+        lsfg_discontinuity(&p->service);
         mp_pin_in_write(f->ppins[1], frame);
         return;
     }
-
     struct mp_image *mpi = frame.data;
     p->frame_count++;
     int W = mpi->w, H = mpi->h;
-
-    // Reject unsupported decoded frames before touching planes or allocating fixed-size buffers.
-    if (W != 1920 || H != 1080 || mpi->imgfmt != IMGFMT_420P ||
-        mpi->nominal_fps > 31 || (mpi->fields & MP_IMGFIELD_INTERLACED) ||
+    bool size_ok = (W == 1920 && H == 1080) || (p->lsfg && W == 1280 && H == 720);
+    if (!size_ok || mpi->imgfmt != IMGFMT_420P || mpi->nominal_fps > 31 ||
+        (mpi->fields & MP_IMGFIELD_INTERLACED) ||
         mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
         mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
         mpi->stride[0] < W || mpi->stride[1] < W / 2 || mpi->stride[2] < W / 2) {
         mp_image_unrefp(&p->prev);
+        lsfg_discontinuity(&p->service);
         mp_pin_in_write(f->ppins[1], frame);
         return;
     }
+    bool pair = p->prev && p->prev->w == W && p->prev->h == H &&
+        mpi->pts != MP_NOPTS_VALUE && p->prev->pts != MP_NOPTS_VALUE &&
+        mpi->pts > p->prev->pts && mpi->pts - p->prev->pts <= 0.1 &&
+        !fg_cut(p->prev->planes[0], p->prev->stride[0], mpi->planes[0], mpi->stride[0], W, H);
+    if (p->lsfg) {
+        if (!pair) lsfg_discontinuity(&p->service);
+        int n = lsfg_generate(&p->service, mpi, p->mult, p->generated, get_time_ms());
+        if (n > 0 && pair) {
+            p->stored_curr = frame;
+            p->count = n;
+            p->state = STATE_HAVE_CURR;
+            mp_filter_internal_mark_progress(f);
+            return;
+        }
+        clear_outputs(p);
+        if (n < 0) {
+            lsfg_release(&p->service);
+            p->lsfg = false;
+            MP_WARN(f, "LSFG Tier 2: unavailable, check DLL, FastRPC and DSP support\n");
+        }
+        goto passthrough;
+    }
+    if (!pair) goto passthrough;
 
     // Initialize QNN on first frame
     if (!p->qnn_checked) {
@@ -2940,87 +2991,28 @@ static void f_process(struct mp_filter *f)
                 p->frame_count, W, H, n_mvs, p->qnn.ready, p->htp_thread_created);
     }
 
-    // First frame (I-frame, no MVs) or no prev: just pass through
-    // Future-reference B frames and discontinuities cannot use the previous-frame flow.
-    if (!p->prev || n_mvs == 0 || mpi->pict_type == 3 || p->prev->pict_type == 3 ||
-        mpi->pts == MP_NOPTS_VALUE || p->prev->pts == MP_NOPTS_VALUE ||
-        mpi->pts <= p->prev->pts || mpi->pts - p->prev->pts > 0.1) {
-        // Drain any in-flight HTP work (e.g., scene change after overlap started)
-        for (int s = 0; s < 2; s++) {
-            if (p->pend[s].active) {
-                struct mp_image *orphan = finish_interpolation(p, f, s);
-                mp_image_unrefp(&orphan);
-            }
-        }
-        mp_image_unrefp(&p->prev);
-        p->prev = mp_image_new_ref(mpi);
-        mp_pin_in_write(f->ppins[1], frame);
-        return;
-    }
-
     alloc_workspace(p, W, H);
-
-    // Decide path: async pipeline (GPU/Q + async HTP) or synchronous
-    int use_vk = p->vk.ready && p->vk.W == W && p->vk.H == H;
-    int use_async = use_vk && p->qnn.ready && p->qnn.input_is_quantized
-                    && p->htp_thread_created;
-
-    if (use_async) {
-        int prev_slot = p->pend_cur;
-        int has_prev = p->pend[prev_slot].active;  // HTP from previous cycle in flight?
-
-        if (has_prev) {
-            // ===== STEADY STATE: OVERLAP =====
-            // Flip to other pending slot for new work
-            int new_slot = 1 - prev_slot;
-            p->pend_cur = new_slot;
-
-            // Step 1: Start NEW interpolation (CPU/GPU ~10ms + kick HTP)
-            // HTP(prev) is running in parallel during this!
-            p->pend[new_slot].t_total = get_time_ms();
-            start_interpolation(p, f, p->prev, mpi, mvs, n_mvs);
-
-            // Step 2: Finish PREVIOUS interpolation (wait HTP — should be fast due to overlap)
-            struct mp_image *prev_interp = finish_interpolation(p, f, prev_slot);
-
-            // Step 3: Output previous interp frame
-            mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, prev_interp));
-
-            // Step 4: Manage curr frames
-            // stored_curr currently holds the PREVIOUS pair's curr frame -> output next in HAVE_CURR
-            p->overlap_curr = p->stored_curr;
-            p->stored_curr = frame;  // save current pair's curr for NEXT cycle
-            p->overlap_active = 1;
-
-            // Update prev
-            mp_image_unrefp(&p->prev);
-            p->prev = mp_image_new_ref(mpi);
-
-            p->state = STATE_HAVE_CURR;
-            mp_filter_internal_mark_progress(f);
-        } else {
-            // ===== COLD START: no overlap =====
-            p->pend[p->pend_cur].t_total = get_time_ms();
-            start_interpolation(p, f, p->prev, mpi, mvs, n_mvs);
-
-            mp_image_unrefp(&p->prev);
-            p->prev = mp_image_new_ref(mpi);
-            p->stored_curr = frame;
-
-            p->state = STATE_HAVE_INTERP;
-            mp_filter_internal_mark_progress(f);
-        }
-    } else {
-        // Synchronous path (unchanged)
-        p->interp = compute_interpolated(p, f, p->prev, mpi, mvs, n_mvs);
-
-        mp_image_unrefp(&p->prev);
-        p->prev = mp_image_new_ref(mpi);
-        p->stored_curr = frame;
-
-        p->state = STATE_HAVE_INTERP;
-        mp_filter_internal_mark_progress(f);
+    if (!n_mvs || mpi->pict_type == AV_PICTURE_TYPE_B || p->prev->pict_type == AV_PICTURE_TYPE_B) {
+        n_mvs = 0;
+        p->estimated++;
+        fg_motion(p->prev->planes[0], p->prev->stride[0], mpi->planes[0],
+                  mpi->stride[0], W, H, p->flow_x, p->flow_y);
     }
+    if (p->qnn.input_is_quantized && p->htp_thread_created) {
+        p->pend[p->pend_cur].t_total = get_time_ms();
+        start_interpolation(p, f, p->prev, mpi, mvs, n_mvs);
+    } else {
+        p->interp = compute_interpolated(p, f, p->prev, mpi, mvs, n_mvs);
+    }
+    p->stored_curr = frame;
+    p->state = STATE_HAVE_INTERP;
+    mp_filter_internal_mark_progress(f);
+    return;
+
+passthrough:
+    mp_image_unrefp(&p->prev);
+    p->prev = mp_image_new_ref(mpi);
+    mp_pin_in_write(f->ppins[1], frame);
 }
 
 static void f_reset(struct mp_filter *f)
@@ -3037,8 +3029,8 @@ static void f_reset(struct mp_filter *f)
     mp_image_unrefp(&p->prev);
     mp_image_unrefp(&p->interp);
     mp_frame_unref(&p->stored_curr);
-    mp_frame_unref(&p->overlap_curr);
-    p->overlap_active = 0;
+    clear_outputs(p);
+    lsfg_discontinuity(&p->service);
     p->pend_cur = 0;
     p->state = STATE_NEED_INPUT;
 }
@@ -3069,7 +3061,8 @@ static void f_destroy(struct mp_filter *f)
     mp_image_unrefp(&p->prev);
     mp_image_unrefp(&p->interp);
     mp_frame_unref(&p->stored_curr);
-    mp_frame_unref(&p->overlap_curr);
+    clear_outputs(p);
+    lsfg_release(&p->service);
     free_workspace(p);
     vk_cleanup(&p->vk);
     qnn_cleanup(&p->qnn);
@@ -3096,6 +3089,9 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     }
 
     struct priv *p = f->priv;
+    const struct fg_opts *opts = options;
+    p->mult = opts->mult;
+    p->lsfg = opts->lsfg;
     talloc_free(options);
 
     p->state = STATE_NEED_INPUT;
@@ -3108,14 +3104,24 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     mp_filter_add_pin(f, MP_PIN_IN, "in");
     mp_filter_add_pin(f, MP_PIN_OUT, "out");
 
-    MP_INFO(f, "ANVIL VFI frame-doubler (Vulkan GPU + HTP, log_interval=%d)\n", p->log_interval);
+    MP_INFO(f, "ANVIL VFI: %s x%d\n", p->lsfg ? "LSFG Tier 2" : "QNN", p->mult);
     return f;
 }
+
+#define OPT_BASE_STRUCT struct fg_opts
+static const m_option_t fg_fields[] = {
+    {"mult", OPT_INT(mult), M_RANGE(2, 4)},
+    {"lsfg", OPT_BOOL(lsfg)},
+    {0}
+};
 
 const struct mp_user_filter_entry vf_anvil = {
     .desc = {
         .description = "ANVIL video frame interpolation",
         .name = "anvil",
+        .priv_size = sizeof(struct fg_opts),
+        .priv_defaults = &(const struct fg_opts){ .mult = 2 },
+        .options = fg_fields,
     },
     .create = f_create,
 };

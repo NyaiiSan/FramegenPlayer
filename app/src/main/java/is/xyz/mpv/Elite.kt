@@ -37,6 +37,20 @@ internal object Elite {
             }
             Os.setenv("QNN_DIR", dir.absolutePath, true)
             Os.setenv("FRAMEGEN_HTP", arch, true)
+            if (FrameGen.dll(context).isFile) {
+                runCatching {
+                    val skel = File(dir, "libthorflow_skel.so")
+                    val tmp = File(dir, "lsfg.tmp")
+                    context.assets.open("lsfg/libthorflow_skel.so").use { stream ->
+                        tmp.outputStream().use { stream.copyTo(it) }
+                    }
+                    check(tmp.renameTo(skel))
+                    val params = FrameGen.params(context)
+                    check(params.isDirectory || params.mkdirs())
+                    Os.setenv("FRAMEGEN_LSFG_PARAMS", params.absolutePath, true)
+                    Os.setenv("FRAMEGEN_LSFG_DLL", FrameGen.dll(context).absolutePath, true)
+                }
+            }
             true
         }.getOrDefault(false)
     }

@@ -16,6 +16,23 @@ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_STRING
 import kotlin.reflect.KProperty
 
 internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(context, attrs) {
+    var requestedHz = 0f
+        set(value) {
+            if (field == value) return
+            field = value
+            if (holder.surface.isValid) requestRate(holder.surface)
+        }
+
+    private fun requestRate(surface: Surface) {
+        runCatching { surface.setFrameRate(requestedHz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
+            .onFailure { Log.w(TAG, "Display refresh request failed", it) }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        super.surfaceCreated(holder)
+        if (requestedHz > 0) requestRate(holder.surface)
+    }
+
     override fun initOptions() {
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
 

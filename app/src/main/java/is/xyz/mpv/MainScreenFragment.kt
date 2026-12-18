@@ -5,17 +5,25 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.text.InputType
 import android.view.View
-import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
+import androidx.preference.PreferenceManager
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import `is`.xyz.mpv.databinding.FavoriteRowBinding
 import `is`.xyz.mpv.databinding.FragmentMainScreenBinding
+import `is`.xyz.mpv.net.Favorites
 import `is`.xyz.mpv.net.NetworkSource
-import `is`.xyz.mpv.net.SmbSource
-import `is`.xyz.mpv.net.WebDavSource
+import `is`.xyz.mpv.net.Share
 import `is`.xyz.mpv.preferences.PreferenceActivity
 import java.util.concurrent.Executors
 
@@ -24,70 +32,227 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     private val main = Handler(Looper.getMainLooper())
     private var dialog: AlertDialog? = null
     private var generation = 0
+    private val ui get() = FragmentMainScreenBinding.bind(requireView())
+    private val prefs get() = PreferenceManager.getDefaultSharedPreferences(requireContext())
+    private val store by lazy { Favorites(requireContext().applicationContext) }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) startActivity(Intent(requireContext(), MPVActivity::class.java)
             .setAction(Intent.ACTION_VIEW).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        val ui = FragmentMainScreenBinding.bind(view)
-        Utils.handleInsetsAsPadding(view)
-        val arch = Elite.available(requireContext())
-        ui.device.text = if (arch == null) "此安装包未包含本机的 NPU 型号，请检查构建选项"
-            else "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}"
-        ui.local.setOnClickListener { picker.launch(arrayOf("video/*")) }
-        ui.smb.setOnClickListener { connect(true) }
-        ui.webdav.setOnClickListener { connect(false) }
-        ui.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
-        listOf(ui.local, ui.smb, ui.webdav).forEach { it.isEnabled = arch != null }
+    private val dllPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val app = requireContext().applicationContext
+            worker.execute {
+                val ok = runCatching { FrameGen.importDll(app, uri) }.isSuccess
+                if (ok) PreferenceManager.getDefaultSharedPreferences(app).edit().putBoolean(FrameGen.LSFG, true).apply()
+                main.post {
+                    if (view != null) {
+                        refreshEngine()
+                        toast(if (ok) "已导入，首次播放时检查模型和 DSP" else "导入失败，请选择 64 MiB 以内的 Lossless.dll")
+                    }
+                }
+            }
+        }
     }
 
-    private fun connect(smb: Boolean) {
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        Utils.handleInsetsAsPadding(view)
+        val arch = Elite.available(requireContext())
+        val screen = ui
+        screen.device.text = if (arch == null) "此安装包未包含本机的 NPU 型号，请检查构建选项"
+            else "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}"
+        screen.local.setOnClickListener { picker.launch(arrayOf("video/*")) }
+        screen.smb.setOnClickListener { connect(true) }
+        screen.webdav.setOnClickListener { connect(false) }
+        screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
+        screen.engine.setOnClickListener { selectEngine() }
+        listOf(screen.local, screen.smb, screen.webdav, screen.engine).forEach { it.isEnabled = arch != null }
+        screen.rates.addOnButtonCheckedListener { group, id, checked ->
+            if (checked) prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
+        }
+        refreshFavorites()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val rates = ui.rates
+        rates.check(rates.getChildAt(FrameGen.multiplier(requireContext()) - 1).id)
+        refreshEngine()
+    }
+
+    private fun refreshEngine() {
+        val lsfg = prefs.getBoolean(FrameGen.LSFG, false) && FrameGen.dll(requireContext()).isFile
+        ui.engine.text = if (lsfg) "LSFG  ▾" else "ANVIL  ▾"
+        ui.hint.text = if (lsfg) "实验性 Hexagon Tier 2 · 720p / 1080p SDR，最高 31 fps"
+            else "1080p SDR，最高 31 fps · 播放时轻触倍率可查看补帧状态"
+    }
+
+    private fun selectEngine() {
         val ctx = requireContext()
+        val installed = FrameGen.dll(ctx).isFile
+        val choices = if (installed) arrayOf("ANVIL", "LSFG · 实验性", "更换 Lossless.dll", "删除 DLL 和模型缓存")
+            else arrayOf("ANVIL", "导入 Lossless.dll 使用 LSFG")
+        dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧引擎").setItems(choices) { _, i ->
+            when {
+                i == 0 || i == 1 && installed -> {
+                    prefs.edit().putBoolean(FrameGen.LSFG, i == 1).apply()
+                    refreshEngine()
+                }
+                i == 3 -> {
+                    dialog = MaterialAlertDialogBuilder(ctx).setTitle("删除 LSFG 数据？")
+                        .setMessage("删除应用内的 DLL 副本和模型缓存，切换回 ANVIL。")
+                        .setNegativeButton("取消", null).setPositiveButton("删除") { _, _ ->
+                            prefs.edit().putBoolean(FrameGen.LSFG, false).apply()
+                            worker.execute {
+                                val ok = FrameGen.dll(ctx).delete() && FrameGen.params(ctx).deleteRecursively()
+                                main.post {
+                                    if (view != null) {
+                                        refreshEngine()
+                                        if (!ok) toast("未能完全删除，请重试")
+                                    }
+                                }
+                            }
+                        }.show()
+                }
+                else -> dialog = MaterialAlertDialogBuilder(ctx).setTitle("导入 LSFG 模型")
+                    .setMessage("请选择你自己拥有的 Lossless.dll。文件仅用于本机读取权重。需要设备允许 DSP 访问，首次加载可能需要几秒。不支持时将尝试 ANVIL。")
+                    .setNegativeButton("取消", null).setPositiveButton("选择文件") { _, _ ->
+                        dllPicker.launch(arrayOf("*/*"))
+                    }.show()
+            }
+        }.show()
+    }
+
+    private fun toast(text: String) = Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()
+
+    private fun refreshFavorites() {
+        val owner = requireView()
+        val favorites = store
+        worker.execute {
+            // Keep only display fields in the home screen's click listeners.
+            val rows = favorites.ids().map { id ->
+                id to runCatching {
+                    val share = favorites.read(id)
+                    val address = (if (share.smb) "SMB" else "WebDAV") + "  ·  " +
+                        (listOf(share.url.trimEnd('/')) + share.path).joinToString("/")
+                    share.title to address
+                }.getOrNull()
+            }.sortedBy { it.second?.first }
+            main.post {
+                if (view !== owner) return@post
+                val screen = ui
+                screen.empty.isVisible = rows.isEmpty()
+                screen.favorites.removeAllViews()
+                for ((id, display) in rows) {
+                    val row = FavoriteRowBinding.inflate(layoutInflater, screen.favorites, false)
+                    row.title.text = display?.first ?: "收藏已失效"
+                    row.address.text = display?.second ?: "无法解密，请移除后重新添加"
+                    if (display != null && screen.local.isEnabled)
+                        row.root.setOnClickListener { loadFavorite(id, false) }
+                    row.manage.setOnClickListener { loadFavorite(id, true) }
+                    screen.favorites.addView(row.root)
+                }
+            }
+        }
+    }
+
+    private fun loadFavorite(id: String, edit: Boolean) {
+        val request = ++generation
+        worker.execute {
+            val share = runCatching { store.read(id) }.getOrNull()
+            main.post {
+                if (request != generation || view == null || dialog?.isShowing == true) return@post
+                if (edit || share == null) manage(id, share) else browse(share, share.path)
+            }
+        }
+    }
+
+    private fun manage(id: String, share: Share?) {
+        val ctx = requireContext()
+        val menu = MaterialAlertDialogBuilder(ctx).setTitle(share?.title ?: "收藏已失效")
+            .setMessage("移除收藏会同时删除保存的连接凭据。")
+            .setNegativeButton("取消", null)
+            .setNeutralButton("移除收藏") { _, _ ->
+                worker.execute {
+                    store.delete(id)
+                    main.post { if (view != null) refreshFavorites() }
+                }
+            }
+        if (share != null && ui.local.isEnabled)
+            menu.setPositiveButton("编辑") { _, _ -> connect(share.smb, share) }
+        dialog = menu.show()
+    }
+
+    private fun connect(smb: Boolean, old: Share? = null) {
+        val ctx = requireContext()
+        val pad = (20 * resources.displayMetrics.density).toInt()
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, 0)
+            setPadding(pad, 0, pad, 0)
         }
-        fun input(label: String, type: Int) = EditText(ctx).apply {
-            hint = label
-            inputType = type
-            isSingleLine = true
-            isSaveEnabled = false
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        fun input(label: String, value: String = "", variation: Int = 0): TextInputEditText {
+            val field = TextInputLayout(ctx).apply {
+                hint = label
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                setPadding(0, pad / 2, 0, 0)
+            }
+            val edit = TextInputEditText(field.context).apply {
+                isSingleLine = true
+                inputType = InputType.TYPE_CLASS_TEXT or variation
+                isSaveEnabled = false
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                setText(value)
+            }
+            field.addView(edit)
+            box.addView(field)
+            return edit
+        }
+        val address = input(if (smb) "smb://主机/共享名" else "https://主机/dav/",
+            old?.url.orEmpty(), InputType.TYPE_TEXT_VARIATION_URI)
+        val user = input(if (smb) "用户名或 域\\用户名（可选）" else "用户名（可选）", old?.user.orEmpty())
+        val password = input(if (old == null) "密码" else "密码（地址和账户不变时留空沿用）",
+            variation = InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val save = MaterialCheckBox(ctx).apply {
+            text = "加入收藏夹，在本机加密保存路径和凭据"
+            isChecked = old != null
+            isEnabled = old == null
             box.addView(this)
         }
-        val address = input(if (smb) "smb://主机/共享名" else "https://主机/dav/", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI)
-        val user = input(if (smb) "用户名或 域\\用户名（可选）" else "用户名（可选）", android.text.InputType.TYPE_CLASS_TEXT)
-        val password = input("密码（仅本次连接）", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        dialog = AlertDialog.Builder(ctx)
+        val label = input("收藏名称（可选）", old?.name.orEmpty())
+        val labelField = box.getChildAt(box.childCount - 1)
+        labelField.isVisible = save.isChecked
+        save.setOnCheckedChangeListener { _, checked -> labelField.isVisible = checked }
+        dialog = MaterialAlertDialogBuilder(ctx)
             .setTitle(if (smb) "连接 SMB 共享" else "连接 WebDAV 目录")
-            .setView(android.widget.ScrollView(ctx).apply { addView(box) })
+            .setView(ScrollView(ctx).apply { addView(box) })
             .setNegativeButton("取消", null)
-            .setPositiveButton("浏览") { _, _ ->
+            .setPositiveButton(if (old == null) "浏览" else "验证并保存") { _, _ ->
                 val url = address.text.toString().trim()
                 val login = user.text.toString().trim()
-                val secret = password.text.toString()
-                password.text.clear()
-                browse({
-                    if (smb) SmbSource(url.replace(" ", "%20"), login, secret)
-                    else WebDavSource(url, login, secret)
-                }, emptyList(), true)
+                val secret = password.text.toString().ifEmpty {
+                    if (old != null && old.url == url && old.user == login) old.password else ""
+                }
+                password.text?.clear()
+                val share = Share(smb, url, login, secret, label.text.toString().trim(),
+                    old?.id ?: java.util.UUID.randomUUID().toString(),
+                    if (old != null && old.url == url) old.path else emptyList())
+                browse(share, share.path, save = save.isChecked)
             }.show()
     }
 
-    private fun browse(connect: () -> NetworkSource, path: List<String>, directory: Boolean) {
+    private fun browse(share: Share, path: List<String>, directory: Boolean = true, save: Boolean = false) {
         val ctx = requireContext()
         val app = ctx.applicationContext
         val request = ++generation
-        dialog = AlertDialog.Builder(ctx).setMessage("正在读取网络存储…")
+        dialog = MaterialAlertDialogBuilder(ctx).setMessage("正在读取网络存储…")
             .setNegativeButton("取消") { _, _ -> generation++ }
             .setOnCancelListener { generation++ }.show()
         worker.execute {
             var fd: ParcelFileDescriptor? = null
             var entries = emptyList<NetworkSource.Entry>()
             val failure = runCatching {
-                val source = connect()
+                val source = share.open()
                 try {
                     if (directory) {
                         entries = source.list(path).sortedWith(
@@ -112,22 +277,42 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                         failure.message?.startsWith("使用账号") == true -> failure.message
                         else -> "读取失败，请检查共享路径、账户、证书和网络"
                     }
-                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+                    toast(message ?: "连接失败")
                 } else if (fd != null) {
                     RemotePlayback.launch(ctx, requireNotNull(fd))
                 } else {
+                    if (save) saveFavorite(share)
                     val names = entries.map { if (it.directory) "▸  ${it.name}" else it.name }
-                    val builder = AlertDialog.Builder(ctx).setTitle(path.lastOrNull() ?: "网络存储")
+                    val builder = MaterialAlertDialogBuilder(ctx).setTitle(path.lastOrNull() ?: share.title)
                         .setNegativeButton("关闭", null)
-                    if (path.isNotEmpty()) builder.setNeutralButton("上一级") { _, _ ->
-                        browse(connect, path.dropLast(1), true)
+                    if (path.isNotEmpty()) {
+                        builder.setNeutralButton("上一级") { _, _ -> browse(share, path.dropLast(1)) }
+                        builder.setPositiveButton("收藏此处") { _, _ ->
+                            dialog = MaterialAlertDialogBuilder(ctx).setTitle("收藏此目录？")
+                                .setMessage("将在本机加密保存此路径和连接凭据。")
+                                .setNegativeButton("取消", null).setPositiveButton("收藏") { _, _ ->
+                                    saveFavorite(Share(share.smb, share.url, share.user, share.password, path = path))
+                                }.show()
+                        }
                     }
                     if (names.isEmpty()) builder.setMessage("文件夹为空")
                     else builder.setItems(names.toTypedArray()) { _, index ->
                         val entry = entries[index]
-                        browse(connect, path + entry.name, entry.directory)
+                        browse(share, path + entry.name, entry.directory)
                     }
                     dialog = builder.show()
+                }
+            }
+        }
+    }
+
+    private fun saveFavorite(share: Share) {
+        val favorites = store
+        worker.execute {
+            val ok = runCatching { favorites.save(share) }.isSuccess
+            main.post {
+                if (view != null) {
+                    if (ok) refreshFavorites() else toast("无法加密保存，本次仅临时连接")
                 }
             }
         }

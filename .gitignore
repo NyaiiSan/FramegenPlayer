@@ -41,5 +41,7 @@ bench_stress_30fps.sh
 /.upstream/
 /upstream.zip
 /app/src/main/assets/anvil/
+/app/src/main/assets/lsfg/
+*.[dD][lL][lL]
 /app/src/main/jniLibs/
 __pycache__/

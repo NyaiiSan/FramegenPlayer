@@ -15,11 +15,16 @@ def check(file):
             required += [native + f"libQnnHtp{arch}Stub.so",
                          f"assets/anvil/{model}/libQnnHtp{arch}Skel.so",
                          f"assets/anvil/{model}/context.serialized.bin"]
+        required.append("assets/lsfg/libthorflow_skel.so")
+        if any(n.lower().endswith(".dll") for n in apk.namelist()):
+            raise ValueError("Private DLL must not be packaged")
         for name in required:
             if apk.getinfo(name).file_size == 0:
                 raise ValueError(f"Empty file: {name}")
-        if b"ANVIL VFI frame-doubler" not in apk.read(native + "libmpv.so"):
-            raise ValueError("ANVIL was not linked into libmpv")
+        mpv = apk.read(native + "libmpv.so")
+        for marker in (b"ANVIL VFI", b"LSFG Tier 2"):
+            if marker not in mpv:
+                raise ValueError(f"Missing filter in libmpv: {marker!r}")
         if len({a for a, _ in TARGETS.values()}) > 1 and len({
             apk.read(f"assets/anvil/{m}/context.serialized.bin") for m in TARGETS
         }) < len(TARGETS):

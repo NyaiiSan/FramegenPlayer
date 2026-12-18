@@ -35,14 +35,18 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake pkg-config libtool ninja-build gperf python3-venv nasm gettext
+          sudo apt-get install -y autoconf automake pkg-config libtool ninja-build gperf python3-venv nasm gettext clang-18 lld-18 libclang-rt-18-dev
           python3 -m venv "$RUNNER_TEMP/native"
           "$RUNNER_TEMP/native/bin/pip" install 'meson==1.8.5' jinja2 markupsafe packaging
           echo "$RUNNER_TEMP/native/bin" >> "$GITHUB_PATH"
       - name: Test Android code before native build
         run: |
           python3 ci/test_build.py
+          clang-18 -std=c11 -O2 -Wall -Werror -fsanitize=address,undefined ci/test_framegen.c -lm -o "$RUNNER_TEMP/test_framegen"
+          "$RUNNER_TEMP/test_framegen"
           ./gradlew --no-configuration-cache :app:testDefaultDebugUnitTest
+      - name: Build LSFG Hexagon and run host tests
+        run: bash ci/lsfg.sh
       - name: Compile ANVIL-S INT8 for selected Snapdragon devices
         run: bash ci/prepare.sh
       - name: Build mpv with ANVIL and verify signed debug APK

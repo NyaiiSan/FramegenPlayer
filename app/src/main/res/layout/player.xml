@@ -184,7 +184,10 @@
                     style="?buttonBarButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textColor="#4CAF50"
+                    android:textColor="@android:color/white"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="4dp"
+                    android:contentDescription="补帧倍率"
                     android:text="VFI" />
 
             </LinearLayout>

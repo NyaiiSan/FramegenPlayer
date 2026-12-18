@@ -1,0 +1,41 @@
+#undef NDEBUG
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "../anvil/filter/framegen.h"
+
+enum { W = 96, H = 72 };
+int main(void)
+{
+    uint8_t a[W*H], b[W*H], mid[W*H], out[W*H];
+    float fx[W*H], fy[W*H];
+    memset(a, 16, sizeof(a));
+    memset(b, 235, sizeof(b));
+    assert(fg_cut(a, W, b, W, W, H));
+    assert(!fg_cut(a, W, a, W, W, H));
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            int i = y*W + x;
+            a[i] = x*2;
+            b[i] = x < 12 ? 0 : (x-12)*2;
+            mid[i] = x < 6 ? 0 : (x-6)*2;
+        }
+    }
+    assert(!fg_cut(a, W, b, W, W, H));
+    fg_motion(a, W, b, W, W, H, fx, fy);
+    assert(fx[32*W+32] == 12 && fy[32*W+32] == 0);
+    for (int i = 0; i < W*H/16; i++) { fx[i] = 12; fy[i] = 0; }
+    for (int n = 2; n <= 4; n++) {
+        double prior = 10;
+        for (int k = 1; k < n; k++) {
+            double t = fg_time(10, 10.04, k, n);
+            assert(t > prior && t < 10.04);
+            assert(fabs(t-prior-0.04/n) < 1e-12);
+            prior = t;
+            fg_warp(out, W, 2*k < n ? a : b, W, mid, W, W, H, 1, fx, fy, (float)k/n);
+            assert(out[32*W+32] == (32-12*k/n)*2);
+            fg_warp(out, W/2, a, W/2, mid, W/2, W/2, H/2, 2, fx, fy, (float)k/n);
+        }
+    }
+    puts("Motion, scene cut, temporal positions and 2x/3x/4x timing passed");
+}

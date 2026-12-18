@@ -28,7 +28,7 @@ class PreferenceActivity : AppCompatActivity(),
         preferences = PreferenceManager.getDefaultSharedPreferences(this)
         preferences.registerOnSharedPreferenceChangeListener(this)
         supportFragmentManager.addOnBackStackChangedListener(this)
-        if (preferences.getBoolean("material_you_theming", false))
+        if (preferences.getBoolean("material_you_theming", true))
             DynamicColors.applyToActivityIfAvailable(this)
         enableEdgeToEdge()
 
@@ -74,8 +74,6 @@ class PreferenceActivity : AppCompatActivity(),
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
         if (key != "material_you_theming") return
-        if (sharedPreferences.getBoolean(key, false))
-            DynamicColors.applyToActivityIfAvailable(this)
         recreate()
     }
 

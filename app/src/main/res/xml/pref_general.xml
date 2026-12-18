@@ -26,7 +26,7 @@
         android:title="@string/pref_default_subtitle_language_title" />
 
     <SwitchPreferenceCompat
-        android:defaultValue="false"
+        android:defaultValue="true"
         android:key="material_you_theming"
         android:summary="@string/pref_material_you_theming_summary"
         android:title="@string/pref_material_you_theming_title"

@@ -1,0 +1,23 @@
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/Widget.Material3.CardView.Filled"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp" app:cardCornerRadius="18dp"
+    android:clickable="true" android:focusable="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:paddingHorizontal="12dp" android:paddingVertical="10dp">
+        <ImageView android:layout_width="28dp" android:layout_height="28dp"
+            android:importantForAccessibility="no" app:tint="?attr/colorPrimary" android:src="@drawable/ic_folder_white_48dp"/>
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp" android:orientation="vertical">
+            <TextView android:id="@+id/title" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                android:textAppearance="?attr/textAppearanceTitleMedium"/>
+            <TextView android:id="@+id/address" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="middle"
+                android:textAppearance="?attr/textAppearanceBodySmall" android:textColor="?attr/colorOnSurfaceVariant"/>
+        </LinearLayout>
+        <Button android:id="@+id/manage" style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="管理"/>
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

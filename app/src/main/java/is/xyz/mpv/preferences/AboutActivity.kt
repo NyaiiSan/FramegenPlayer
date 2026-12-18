@@ -22,7 +22,7 @@ class AboutActivity : AppCompatActivity(), MPVLib.LogObserver {
         super.onCreate(savedInstanceState)
 
         val preferences = PreferenceManager.getDefaultSharedPreferences(this)
-        if (preferences.getBoolean("material_you_theming", false))
+        if (preferences.getBoolean("material_you_theming", true))
             DynamicColors.applyToActivityIfAvailable(this)
         enableEdgeToEdge()
         binding = ActivityAboutBinding.inflate(layoutInflater)

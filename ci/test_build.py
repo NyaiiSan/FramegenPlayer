@@ -30,7 +30,8 @@ class BuildTest(unittest.TestCase):
                 entries[f"assets/anvil/{chip}/libQnnHtp{arch}Skel.so"] = b"test"
                 entries[f"lib/arm64-v8a/libQnnHtp{arch}Stub.so"] = b"test"
             for lib in ("mpv", "avcodec", "player", "QnnSystem", "QnnHtp", "QnnHtpPrepare"):
-                entries[f"lib/arm64-v8a/lib{lib}.so"] = b"ANVIL VFI frame-doubler"
+                entries[f"lib/arm64-v8a/lib{lib}.so"] = b"ANVIL VFI LSFG Tier 2"
+            entries["assets/lsfg/libthorflow_skel.so"] = b"dsp"
             apk = self.root / f"{group}.apk"
             with patch.object(check_apk, "TARGETS", targets):
                 for missing in (False, True):
@@ -56,8 +57,12 @@ class BuildTest(unittest.TestCase):
         (mpv / "filters/user_filters.c").write_text("    &vf_format,")
         (mpv / "meson.build").write_text(
             "    'video/filter/vf_format.c',\n    dependencies += cc.find_library('android')\n")
+        host = self.root / "host"
+        host.mkdir()
+        (host / "lsfg_npu_local.c").touch()
         for _ in range(2):
-            register_filter.register(mpv, sdk)
+            register_filter.register(mpv, sdk, host)
+        self.assertEqual((mpv / "meson.build").read_text().count("lsfg_npu_local.c"), 1)
         self.assertEqual((mpv / "filters/user_filters.c").read_text().count("&vf_anvil,"), 1)
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)
         self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 5)
