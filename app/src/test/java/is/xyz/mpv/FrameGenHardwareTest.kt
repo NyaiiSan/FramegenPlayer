@@ -15,4 +15,9 @@ class FrameGenHardwareTest {
         assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("GPU"))
         assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("vulkan"))
     }
+
+    @Test fun anvilAndLsfgHardwareUseIndependentPreferenceKeys() {
+        assertEquals("framegen_hardware", FrameGen.HARDWARE)
+        assertEquals("framegen_lsfg_hardware", FrameGen.LSFG_HARDWARE)
+    }
 }

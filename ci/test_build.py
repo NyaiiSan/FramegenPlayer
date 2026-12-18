@@ -77,6 +77,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((mpv / "filters/user_filters.c").read_text().count("&vf_anvil,"), 1)
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)
         self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 6)
+        self.assertTrue((mpv / "video/filter/lsfg_pipeline.h").is_file())
 
 
 if __name__ == "__main__":

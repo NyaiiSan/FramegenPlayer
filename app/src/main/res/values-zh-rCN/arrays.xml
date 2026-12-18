@@ -46,4 +46,8 @@
         <item>NPU · ANVIL（推荐）</item>
         <item>GPU · Vulkan（不依赖 NPU）</item>
     </string-array>
+    <string-array name="lsfg_hardware_entries">
+        <item>NPU · Hexagon Tier 2（推荐）</item>
+        <item>GPU · Vulkan（ANVIL 兼容）</item>
+    </string-array>
 </resources>

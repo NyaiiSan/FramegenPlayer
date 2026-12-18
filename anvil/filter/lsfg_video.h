@@ -3,7 +3,9 @@
 #pragma once
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <libswscale/swscale.h>
+#include "lsfg_pipeline.h"
 #include "lsfg/lsfg_npu_local.h"
 
 struct lsfg_video {
@@ -11,17 +13,22 @@ struct lsfg_video {
     const lsfg_npu_rpc *rpc;
     struct SwsContext *to_rgb, *to_yuv;
     int width, height, stride, flow_width;
-    uint8_t *pixels[3]; // alternating real frames plus one synchronous output
-    int fd[3], slot[3];
+    uint8_t *pixels[LSFG_SLOTS]; // two inputs alternating, two overlapped outputs
+    int fd[LSFG_SLOTS], slot[LSFG_SLOTS];
     uint32_t seq, history;
     double opened;
+    // Latest timings, milliseconds. output includes all generated-frame
+    // conversions; rpc is host time blocked in send/recv; dsp is reported by
+    // the service for its actual gamma/delta work.
+    double last_input_ms, last_output_ms, last_rpc_ms, last_dsp_ms, last_total_ms;
+    int last_overlaps;
 };
 
 static void lsfg_release(struct lsfg_video *v)
 {
     // Closing the socket also retires all mappings on the service side.
     lsfg_npu_close(v->client);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < LSFG_SLOTS; i++)
         if (v->pixels[i]) v->rpc->mem_free(v->pixels[i]);
     sws_freeContext(v->to_rgb);
     sws_freeContext(v->to_yuv);
@@ -33,7 +40,7 @@ static bool lsfg_buffers(struct lsfg_video *v)
     int w = v->width, h = v->height;
     v->stride = (w * 4 + 127) & ~127;
     int bytes = v->stride * h;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < LSFG_SLOTS; i++) {
         v->pixels[i] = v->rpc->mem_alloc(LSFG_NPU_RPCMEM_HEAP_SYSTEM,
                                         LSFG_NPU_RPCMEM_DEFAULT_FLAGS, bytes);
         if (!v->pixels[i]) return false;
@@ -73,11 +80,21 @@ static void lsfg_discontinuity(struct lsfg_video *v)
     v->seq++; // non-consecutive service sequence resets its previous-frame features
 }
 
+static double lsfg_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
 // Returns -1 on refusal, 0 during asynchronous preparation or history warmup.
 // The caller owns every populated output, also on partial failure.
 static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
                          int mult, struct mp_image **out, double now)
 {
+    double started = lsfg_now_ms();
+    v->last_input_ms = v->last_output_ms = v->last_rpc_ms = v->last_dsp_ms = 0;
+    v->last_overlaps = 0;
     if (!v->client) {
         lsfg_npu_local_config cfg;
         lsfg_npu_local_config_init(&cfg);
@@ -104,12 +121,14 @@ static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
     }
 
     int cur = ++v->seq & 1;
+    double mark = lsfg_now_ms();
     if (!lsfg_convert(v, cur, img, true)) return -1;
+    v->last_input_ms = lsfg_now_ms() - mark;
     bool generate = v->history >= 2;
     int32_t args[TFG_ARGS_N] = {
         [TFG_ARG_PREV_SLOT] = generate ? v->slot[1-cur] : -1,
         [TFG_ARG_CUR_SLOT] = v->slot[cur],
-        [TFG_ARG_OUT_SLOT] = generate ? v->slot[2] : -1,
+        [TFG_ARG_OUT_SLOT] = generate ? v->slot[lsfg_output_slot(1)] : -1,
         [TFG_ARG_PREV_STRIDE] = v->stride, [TFG_ARG_CUR_STRIDE] = v->stride,
         [TFG_ARG_OUT_STRIDE] = generate ? v->stride : 0,
         [TFG_ARG_IMG_W] = img->w, [TFG_ARG_IMG_H] = img->h,
@@ -117,20 +136,67 @@ static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
     };
     float ris = (float)img->w / v->flow_width;
     memcpy(&args[TFG_ARG_RIS_F32], &ris, sizeof(ris));
+
+    int pending_slot = -1;
+    int pending_k = -1;
     for (int k = 1; k < mult; k++) {
         uint32_t ts = generate && mult > 2 ? LSFG_NPU_TS(k, mult) : 0;
         args[TFG_ARG_FLAGS] = k == 1 ? TFG_DO_MIPMAPS | TFG_CACHE_INV_CUR : 0;
-        if (generate) args[TFG_ARG_FLAGS] |= TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT;
+        int out_slot = lsfg_output_slot(k);
+        args[TFG_ARG_OUT_SLOT] = generate ? v->slot[out_slot] : -1;
+        args[TFG_ARG_OUT_STRIDE] = generate ? v->stride : 0;
+        if (generate) {
+            args[TFG_ARG_FLAGS] |= TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT;
+        }
         lsfg_npu_msg done = {0};
         int plan = k == 1 ? LSFG_NPU_PLAN_MOTION : LSFG_NPU_PLAN_AGAIN;
-        if (!lsfg_npu_t2_send(v->client, plan, v->seq, ts, args, 0, 0) ||
-            !lsfg_npu_recv(v->client, 250, &done) || done.status != ts) return -1;
+        mark = lsfg_now_ms();
+        if (!lsfg_npu_t2_send(v->client, plan, v->seq, ts, args, 0, 0)) return -1;
+        v->last_rpc_ms += lsfg_now_ms() - mark;
+
+        // Hexagon is now executing timestamp k. Convert the previous RGBA
+        // result from its own output slot while the DSP writes the other.
+        // Slot k-1 is free after this copy and can be reused at k+1.
+        if (pending_k >= 0) {
+            double tc = lsfg_now_ms();
+            struct mp_image *converted = mp_image_alloc(img->imgfmt, img->w, img->h);
+            if (!converted || !lsfg_convert(v, pending_slot, converted, false)) {
+                mp_image_unrefp(&converted);
+                return -1;
+            }
+            mp_image_copy_attributes(converted, img);
+            out[pending_k - 1] = converted;
+            v->last_output_ms += lsfg_now_ms() - tc;
+            v->last_overlaps++;
+        }
+
+        mark = lsfg_now_ms();
+        if (!lsfg_npu_recv(v->client, 250, &done) || done.status != ts) return -1;
+        v->last_rpc_ms += lsfg_now_ms() - mark;
+        v->last_dsp_ms += (done.exec_us[0] + done.exec_us[1]) / 1000.0;
         v->history = done.history;
-        if (!generate) return 0;
+        if (!generate) {
+            v->last_total_ms = lsfg_now_ms() - started;
+            return 0;
+        }
         if (!done.has_motion || done.history < 3) return -1;
-        out[k-1] = mp_image_alloc(img->imgfmt, img->w, img->h);
-        if (!out[k-1] || !lsfg_convert(v, 2, out[k-1], false)) return -1;
-        mp_image_copy_attributes(out[k-1], img);
+        pending_k = k;
+        pending_slot = out_slot;
     }
+
+    // The last timestamp has no following RUN to overlap with, so convert it
+    // after its DONE arrives.
+    if (pending_k >= 0) {
+        double tc = lsfg_now_ms();
+        struct mp_image *converted = mp_image_alloc(img->imgfmt, img->w, img->h);
+        if (!converted || !lsfg_convert(v, pending_slot, converted, false)) {
+            mp_image_unrefp(&converted);
+            return -1;
+        }
+        mp_image_copy_attributes(converted, img);
+        out[pending_k - 1] = converted;
+        v->last_output_ms += lsfg_now_ms() - tc;
+    }
+    v->last_total_ms = lsfg_now_ms() - started;
     return mult - 1;
 }

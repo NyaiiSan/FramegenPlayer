@@ -1,6 +1,6 @@
 # FrameGen Player
 
-基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。默认通过 FFmpeg 软解、Vulkan 运动补偿和 QNN HTP 上的 ANVIL-S 模型生成中间帧；也可在设置中选择不依赖 NPU 模型、完全由 Vulkan GPU 生成中间帧的 ANVIL GPU 路径。还可以导入自己的模型，试用 DroidDeck 同源的 LSFG Hexagon Tier 2。
+基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。默认通过 FFmpeg 软解、Vulkan 运动补偿和 QNN HTP 上的 ANVIL-S 模型生成中间帧；也可在设置中选择不依赖 NPU 模型、完全由 Vulkan GPU 生成中间帧的 ANVIL GPU 路径。还可以导入自己的模型，试用 DroidDeck 同源的 LSFG Hexagon Tier 2；LSFG 独立提供 NPU 与 GPU 选项，其中 GPU 目前是 ANVIL Vulkan 兼容路径，不是原版 LSFG GPU 着色器。
 
 ## 手动构建
 
@@ -15,7 +15,7 @@
 | `elite`（默认） | 8 Elite（SM8750）、8 Elite Gen 5（SM8850） | V79、V81 | QAIRT 2.42.0.251225 |
 | `gen6`（实验） | 8 Elite Gen 6（SM8950）、8 Elite Gen 6 Pro（SM8975） | V85，分别生成模型 | QAIRT 2.51.1.261002 |
 
-按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备不开放主界面播放入口。
+按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备默认不开放 NPU 补帧；在设置中选择 ANVIL GPU 或 LSFG GPU 兼容路径后可以尝试纯 Vulkan 补帧。
 
 工作流只读仓库，无需填写 NAS 凭证、签名密码或其他仓库 Secrets。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
 
@@ -49,13 +49,19 @@
 
 首页可以选择关闭、2×、3×、4×，默认 ANVIL 2×。播放时点「补帧」可切换并记住倍率。倍率旁的省略号表示尚未收到生成记录。显示「补帧不可用」时，点开可查看原因。菜单还会显示当前状态、预计输出帧率和屏幕刷新率。估算值和系统刷新率都不能证明所有中间帧均已上屏。
 
-在「设置 → 常规 → 补帧硬件」选择 ANVIL 使用 **NPU** 或 **GPU**，默认 NPU，与已有安装和 2× 行为兼容。该开关只影响 ANVIL；LSFG 固定使用 Hexagon，因此在应用内选择 LSFG 时会将补帧硬件同步为 NPU，选择 GPU 后首页会改用 ANVIL GPU。播放中返回设置切换硬件，继续播放时会重建补帧滤镜并生效。
+「设置 → 常规」提供两个独立开关：
+
+- **ANVIL 补帧硬件**（`framegen_hardware`）：选择 ANVIL 使用 **NPU** 或 **GPU**，默认 NPU。只影响 ANVIL。
+- **LSFG 补帧硬件**（`framegen_lsfg_hardware`）：选择 LSFG 使用 **NPU · Hexagon Tier 2** 或 **GPU · ANVIL 兼容**，默认 NPU。当前仓库只包含 Hexagon Tier 2 引擎及其主机适配器，没有原版 LSFG 的 GPU 着色器链，因此 GPU 选项明确改用不加载 LSFG 权重的 ANVIL Vulkan GPU 后端；它不是原版 LSFG GPU 实现。`Lossless.dll` 缺失或 LSFG 初始化失败时仍按 ANVIL 自身硬件偏好运行。
+
+两个开关互不改写。首页会同时显示当前实际路径，例如 `LSFG · NPU / Hexagon Tier 2`、`LSFG · GPU（ANVIL 兼容）`、`ANVIL · GPU` 或 `ANVIL · NPU`。播放中返回设置切换任一硬件，继续播放时会重建补帧滤镜并生效。
 
 | 路径 | 输入 | 实现 |
 | --- | --- | --- |
 | ANVIL · NPU（默认） | 1920×1080 | 正常 P 帧使用编码运动矢量，B 帧或缺少矢量时对相邻画面做分块运动估计。每对原帧用 QNN 计算一次中点；3×、4× 的其他时刻由原帧、中点和同一份 GPU 平滑运动场在 Vulkan compute 中生成，不再在播放线程上用 CPU 逐像素补偿。 |
 | ANVIL · GPU | 1920×1080 | 不加载 QNN、HTP 库或 NPU 模型。运动矢量或分块估计得到的光流在 Vulkan 中平滑后，每个目标时间点都由着色器直接对相邻两张原帧做时间维插值。GPU 模式不增加 NPU 推理次数，适合 NPU 不开放或需要给其他任务留出 NPU 的设备；没有 ANVIL-S 残差修正，画质和速度应与 NPU 模式分开实测。 |
-| LSFG Tier 2（实验） | 1280×720 或 1920×1080 | 将软解帧转换为 RGBA 共享缓冲，按原始宽高的 80% 估计运动。Hexagon 在每个目标时间点合成画面，再转换回 YUV 交给 mpv。首次启动和跳转后需预热。 |
+| LSFG · NPU / Hexagon Tier 2（实验） | 1280×720 或 1920×1080 | 将软解帧转换为 RGBA 共享缓冲，按原始宽高的 80% 估计运动。Hexagon 在每个目标时间点合成画面，再转换回 YUV 交给 mpv。首次启动和跳转后需预热。 |
+| LSFG · GPU（兼容路径） | 1920×1080 | 当前不执行 LSFG 的 GPU 管线，而是使用上面的 ANVIL GPU 后端；因此不受 Lossless.dll 权重和 Hexagon 可用性限制，但画风与性能属于 ANVIL GPU，不应当作原版 LSFG GPU 的测试结果。 |
 
 这些路径面向逐行、8 位 YUV420P、SDR、约 24–30 fps 的横屏视频。使用软解，固定色彩转换以 BT.709 有限范围为基准。切镜检测、缺失时间戳、时间跳变等会让相应区间保留原帧。30 fps 选择 2×、3×、4× 时分别以 60、90、120 fps 为目标，24 fps 对应 48、72、96 fps。应用向系统申请刷新率，实际结果受系统策略、屏幕、解码、推理吞吐及温度影响。高倍率出现卡顿或重影时建议降至 2×。
 
@@ -64,17 +70,19 @@
 ### 使用 LSFG
 
 1. 在首页点「ANVIL ▾」，选择「导入 Lossless.dll」。使用自己持有的 Lossless Scaling 文件，最大 64 MiB。仅在本地解析模型数据，不执行 Windows DLL。请勿提交或上传此文件。
-2. 第一次播放时，服务准备模型并检测 FastRPC 和 Tier 2 能力。首次准备期间保留原帧。导入成功仅表示已复制文件。模型不兼容、DSP 不开放、映射失败或调用超时时尝试回到 ANVIL；因为该路径要使用 Hexagon，应用会同时将补帧硬件记为 NPU。720p 等 ANVIL 不支持的输入按原帧率播放。
+2. 第一次播放时，服务准备模型并检测 FastRPC 和 Tier 2 能力。首次准备期间保留原帧。导入成功仅表示已复制文件。模型不兼容、DSP 不开放、映射失败或调用超时时尝试回到按 ANVIL 自身的硬件偏好运行；LSFG 的 NPU/GPU 选择不会被改写。720p 等 ANVIL GPU 不支持的输入按原帧率播放。
 3. 从相同菜单切换引擎，更换 DLL 或删除应用内副本和参数缓存。
 
 接入参考 [DroidDeck #3674](https://github.com/Droid-Deck/DroidDeck/pull/3674) 和 [#3999](https://github.com/Droid-Deck/DroidDeck/pull/3999)。本项目复用其底层 LSFG 引擎，由 mpv 负责视频时钟和显示，不依赖游戏窗口或系统注入。能使用 QNN 的手机仍可能拒绝运行自定义 DSP 模块。没有针对具体机型的上屏帧率承诺。
 
+LSFG 的 Hexagon 路径为输入帧和最多三张生成帧分配了独立 DMA 共享槽。3×/4× 时，主机在收到第 k 张结果后立刻提交第 k+1 个时间点，并在 Hexagon 计算 k+1 的同时用 `sws_scale` 把第 k 张 RGBA 转回 YUV；相邻结果使用不同输出槽，不会互相覆盖。2× 只有一张结果，没有可重叠的后继合成。这个优化隐藏部分 CPU 转换和 RPC 等待，不改变 LSFG 算法或画质，也不会减少每个时间点所需的 Hexagon 合成次数。
+
 ## 验证
 
 1. 本地、SMB 和 WebDAV 分别播放同一段 1080p 30 fps 横移视频，查看各倍率下的运动、音画同步和掉帧。再测 24 fps、含 B 帧、快速切镜、暂停恢复、跳转、连续播放和退出。
-2. 在 `adb logcat -s mpv` 中查找 `ANVIL VFI: NPU x3`、`ANVIL VFI: GPU x3`、`FrameGen: ANVIL` 或 `FrameGen: LSFG`。`ANVIL VFI` 给出实际滤镜参数；`FrameGen` 的 `emitted` 为已输出的中间帧数，`input` 为输入帧数，`estimated` 为 ANVIL 使用画面估计的帧对数。GPU 路径的前缀是 `ANVIL[GPU-only]`，不应出现 `QNN: initialized`；NPU 路径的 3×/4× 非中点帧由 GPU 生成，前缀仍为 `ANVIL[GPU/Q/async]`。检查 `ANVIL: bypass` 和 `LSFG Tier 2: unavailable`。持续播放 30 分钟还需单独测实际呈现间隔、温升和电量。
+2. 在 `adb logcat -s mpv` 中查找 `ANVIL VFI: NPU x3`、`ANVIL VFI: GPU x3`、`FrameGen: ANVIL`、`FrameGen: LSFG` 或 `LSFG[Hexagon]`。`ANVIL VFI` 给出实际滤镜参数；`FrameGen` 的 `emitted` 为已输出的中间帧数，`input` 为输入帧数，`estimated` 为 ANVIL 使用画面估计的帧对数。GPU 路径的前缀是 `ANVIL[GPU-only]`，不应出现 `QNN: initialized`；NPU 路径的 3×/4× 非中点帧由 GPU 生成，前缀仍为 `ANVIL[GPU/Q/async]`。`LSFG[Hexagon]` 的 `input`、`rpc`、`dsp`、`output`、`overlapped` 分别给出输入与输出转换、主机 RPC 等待、服务自报 Hexagon 时间及重叠次数；3×/4× 稳定后 `overlapped` 应分别为 1、2。检查 `ANVIL: bypass` 和 `LSFG Tier 2: unavailable`。持续播放 30 分钟还需单独测实际呈现间隔、温升和电量。
 3. 收藏子目录后完全退出应用再打开，验证一键访问、修改密码、移除和错误密码不覆盖原收藏。测试深色模式、动态配色开关和横竖屏。
-4. 在设置中切换 NPU / GPU 后返回首页开始播放，确认首页显示「NPU 补帧」或「GPU 补帧」，日志中的 `ANVIL VFI` 与设置一致。同一段 1080p 30 fps 横移视频分别测 NPU / GPU 的 2×、3×、4×，记录两组帧率、丢帧增量、发热和观感；再测试播放中切换硬件、切回 LSFG 自动选择 NPU、不支持 NPU 型号的 GPU 路径，以及 GPU 初始化失败时恢复原帧率。这些是待真机完成的验收项，自动化测试只覆盖时间点、编译、打包和偏好解析。
+4. 在设置中分别切换 ANVIL 与 LSFG 的 NPU / GPU 选项后返回首页，确认首页路径和 `ANVIL VFI` / `LSFG[Hexagon]` 日志与实际后端一致。同一段 1080p 30 fps 横移视频测 ANVIL NPU、ANVIL GPU、LSFG NPU、LSFG GPU 兼容在 2×、3×、4× 下的呈现帧率、丢帧增量、发热和观感；LSFG NPU 另外记录各阶段耗时，验证 3×/4× 的 `overlapped` 次数。再测试播放中切换两类硬件、LSFG GPU 不加载 LSFG 权重、LSFG NPU 初始化失败后回退 ANVIL、不支持 NPU 型号的 GPU 路径，以及初始化失败时恢复原帧率。这些是待真机完成的验收项，自动化测试只覆盖时间点、流水槽位、编译、打包和偏好解析。
 5. [早期可行性评估](Android-NPU-Framegen.md) 使用论文数据。当前构建基线为上述 Elite 系列。
 
 ## 开发

@@ -174,4 +174,8 @@
         <item>npu</item>
         <item>gpu</item>
     </string-array>
+    <string-array name="lsfg_hardware_entries">
+        <item>NPU · Hexagon Tier 2 (recommended)</item>
+        <item>GPU · Vulkan (ANVIL compatibility)</item>
+    </string-array>
 </resources>

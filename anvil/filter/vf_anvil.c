@@ -3158,6 +3158,11 @@ static void f_process(struct mp_filter *f)
         if (!pair) lsfg_discontinuity(&p->service);
         int n = lsfg_generate(&p->service, mpi, p->mult, p->generated, get_time_ms());
         if (n > 0 && pair) {
+            if (p->frame_count % p->log_interval == 0)
+                MP_INFO(f, "LSFG[Hexagon]: total=%.1fms input=%.1f rpc=%.1f dsp=%.1f output=%.1f overlapped=%d\n",
+                        p->service.last_total_ms, p->service.last_input_ms,
+                        p->service.last_rpc_ms, p->service.last_dsp_ms,
+                        p->service.last_output_ms, p->service.last_overlaps);
             p->stored_curr = frame;
             p->count = n;
             p->state = STATE_HAVE_CURR;

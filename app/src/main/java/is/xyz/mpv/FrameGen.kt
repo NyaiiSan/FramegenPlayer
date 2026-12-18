@@ -10,12 +10,15 @@ internal object FrameGen {
     const val MULT = "framegen_multiplier"
     const val LSFG = "framegen_lsfg"
     const val HARDWARE = "framegen_hardware"
+    const val LSFG_HARDWARE = "framegen_lsfg_hardware"
     fun dll(ctx: Context) = File(ctx.noBackupFilesDir, "Lossless.dll")
     fun params(ctx: Context) = File(ctx.noBackupFilesDir, "lsfg-params")
     fun multiplier(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)
         .getInt(MULT, 2).coerceIn(1, 4)
     fun hardware(ctx: Context) = FrameGenHardware.from(PreferenceManager
         .getDefaultSharedPreferences(ctx).getString(HARDWARE, FrameGenHardware.NPU.value))
+    fun lsfgHardware(ctx: Context) = FrameGenHardware.from(PreferenceManager
+        .getDefaultSharedPreferences(ctx).getString(LSFG_HARDWARE, FrameGenHardware.NPU.value))
 
     fun importDll(ctx: Context, uri: Uri) {
         val file = AtomicFile(dll(ctx))

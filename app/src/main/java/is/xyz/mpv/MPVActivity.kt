@@ -1352,7 +1352,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var activeMult = 1
     private var activeLsfg = false
     private var activeGpu = false
-    private var failedGpu: Boolean? = null
+    private var failedMode: FrameGenBackend? = null
+    private var seenLsfgHardware: FrameGenHardware? = null
     private var generating = false
     private var vfiReason = "等待视频信息"
 
@@ -1387,18 +1388,30 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val w = MPVLib.getPropertyInt("video-params/w")
         val h = MPVLib.getPropertyInt("video-params/h")
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
-        val requestedGpu = FrameGen.hardware(this) == FrameGenHardware.GPU
-        if (failedGpu != requestedGpu) {
-            failedGpu = requestedGpu
+        val prefs = getDefaultSharedPreferences(this)
+        val lsfgHardware = FrameGen.lsfgHardware(this)
+        if (seenLsfgHardware != lsfgHardware) {
+            seenLsfgHardware = lsfgHardware
+            lsfgFailed = false
+        }
+        // NPU means LSFG Hexagon Tier 2. GPU is an explicit compatibility
+        // selection for now and runs the ANVIL Vulkan GPU backend.
+        val backend = FrameGenRouting.select(
+            FrameGen.hardware(this), lsfgHardware,
+            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.dll(this).isFile, lsfgFailed,
+        )
+        val lsfg = backend == FrameGenBackend.LSFG_NPU
+        val requestedGpu = backend == FrameGenBackend.ANVIL_GPU ||
+            backend == FrameGenBackend.LSFG_GPU_COMPAT
+        if (failedMode != backend) {
+            failedMode = backend
             anvilFailed = false
         }
-        // LSFG is a Hexagon path and always takes precedence only when NPU is selected.
-        val lsfg = !requestedGpu && !lsfgFailed && FrameGen.dll(this).isFile &&
-            getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false)
         vfiReason = when {
+            lsfg && !anvilInstalled -> "缺少适配本机的 NPU 补帧资源"
             requestedGpu && anvilFailed -> "GPU 补帧启动失败，已按原帧率播放"
-            !requestedGpu && !lsfg && !anvilInstalled -> "缺少适配本机的 NPU 补帧资源"
-            !requestedGpu && !lsfg && anvilFailed -> "NPU 补帧启动失败，已按原帧率播放"
+            !lsfg && !requestedGpu && !anvilInstalled -> "缺少适配本机的 NPU 补帧资源"
+            !lsfg && !requestedGpu && anvilFailed -> "NPU 补帧启动失败，已按原帧率播放"
             !(w == 1920 && h == 1080 || lsfg && w == 1280 && h == 720) ->
                 if (lsfg) "当前仅支持 1280 × 720 和 1920 × 1080 的视频" else "当前仅支持 1920 × 1080 的视频"
             MPVLib.getPropertyString("video-params/pixelformat") != "yuv420p" ->
@@ -1447,8 +1460,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private fun toggleVfi() {
         val restore = pauseForDialog()
+        val lsfgGpuCompat = activeGpu && FrameGen.lsfgHardware(this) == FrameGenHardware.GPU &&
+            getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false) &&
+            FrameGen.dll(this).isFile
         val engine = when {
-            activeLsfg -> "LSFG"
+            activeLsfg -> "LSFG · NPU"
+            lsfgGpuCompat -> "LSFG · GPU（ANVIL 兼容）"
             activeGpu -> "ANVIL · GPU"
             else -> "ANVIL · NPU"
         }

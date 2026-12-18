@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../anvil/filter/framegen.h"
+#include "../anvil/filter/lsfg_pipeline.h"
 
 enum { W = 96, H = 72 };
 int main(void)
@@ -48,5 +49,14 @@ int main(void)
             fg_warp(out, W/2, a, W/2, mid, W/2, W/2, H/2, 2, fx, fy, (float)k/n);
         }
     }
-    puts("Motion, scene cut, temporal positions and 2x/3x/4x GPU half-interval timing passed");
+    for (int n = 2; n <= 4; n++) {
+        for (int k = 1; k < n; k++) {
+            int slot = lsfg_output_slot(k);
+            assert(slot >= LSFG_INPUT_SLOTS && slot < LSFG_SLOTS);
+            // Sending timestamp k while converting k-1 is safe only when the
+            // two results use distinct output mappings.
+            if (k > 1) assert(slot != lsfg_output_slot(k - 1));
+        }
+    }
+    puts("Motion, scene cut, 2x/3x/4x timing and LSFG overlapped output slots passed");
 }
