@@ -23,13 +23,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
+      - name: Prepare Android SDK and NDK
+        run: bash ci/android-sdk.sh
       - name: Install native build dependencies
         run: |
           sudo apt-get update
@@ -39,7 +41,6 @@ jobs:
           echo "$RUNNER_TEMP/native/bin" >> "$GITHUB_PATH"
       - name: Test Android code before native build
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
           python3 ci/test_build.py
           ./gradlew --no-configuration-cache :app:testDefaultDebugUnitTest
       - name: Compile ANVIL-S INT8 for selected Snapdragon devices
@@ -47,7 +48,7 @@ jobs:
       - name: Build mpv with ANVIL and verify signed debug APK
         run: bash ci/build.sh
       - name: Save APK and checksum
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: FrameGen-${{ inputs.target }}-${{ github.run_number }}
           path: build/out/

@@ -2,10 +2,10 @@
 set -euo pipefail
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 : "${QAIRT_SDK_ROOT:?Run ci/prepare.sh first}"
+bash ci/android-sdk.sh
 cd buildscripts
 source include/depinfo.sh
 mkdir -p sdk
-sdkmanager "platforms;android-$v_sdk_platform" "build-tools;$v_sdk_build_tools" "ndk;$v_ndk_n"
 ln -sfn "$ANDROID_HOME" sdk/android-sdk-linux
 ln -sfn "$ANDROID_HOME/ndk/$v_ndk_n" "sdk/android-ndk-$v_ndk"
 IN_CI=1 ./include/download-deps.sh
