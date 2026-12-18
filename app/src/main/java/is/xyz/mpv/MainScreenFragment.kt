@@ -53,7 +53,9 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             val app = requireContext().applicationContext
             worker.execute {
                 val ok = runCatching { FrameGen.importDll(app, uri) }.isSuccess
-                if (ok) PreferenceManager.getDefaultSharedPreferences(app).edit().putBoolean(FrameGen.LSFG, true).apply()
+                if (ok) PreferenceManager.getDefaultSharedPreferences(app).edit()
+                    .putBoolean(FrameGen.LSFG, true)
+                    .putString(FrameGen.HARDWARE, FrameGenHardware.NPU.value).apply()
                 main.post {
                     if (view != null) {
                         refreshEngine()
@@ -66,20 +68,17 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         Utils.handleInsetsAsPadding(view)
-        val arch = Elite.available(requireContext())
         val screen = ui
-        screen.device.text = if (arch == null) "此安装包未包含本机的 NPU 型号，请检查构建选项"
-            else "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}"
         screen.local.setOnClickListener { picker.launch(arrayOf("video/*")) }
         screen.folder.setOnClickListener { folderPicker.launch(null) }
         screen.smb.setOnClickListener { connect(true) }
         screen.webdav.setOnClickListener { connect(false) }
         screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
         screen.engine.setOnClickListener { selectEngine() }
-        listOf(screen.local, screen.folder, screen.smb, screen.webdav, screen.engine).forEach { it.isEnabled = arch != null }
         screen.rates.addOnButtonCheckedListener { group, id, checked ->
             if (checked) prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
         }
+        refreshEngine()
         refreshFavorites()
     }
 
@@ -92,21 +91,53 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     }
 
     private fun refreshEngine() {
-        val lsfg = prefs.getBoolean(FrameGen.LSFG, false) && FrameGen.dll(requireContext()).isFile
-        ui.engine.text = if (lsfg) "LSFG  ▾" else "ANVIL  ▾"
-        ui.hint.text = if (lsfg) "实验性 Hexagon Tier 2 · 720p / 1080p SDR，最高 31 fps"
-            else "1080p SDR，最高 31 fps · 播放时轻触倍率可查看补帧状态"
+        val ctx = requireContext()
+        val arch = Elite.available(ctx)
+        val hardware = FrameGen.hardware(ctx)
+        val lsfg = hardware == FrameGenHardware.NPU &&
+            prefs.getBoolean(FrameGen.LSFG, false) && FrameGen.dll(ctx).isFile
+        val canPlay = arch != null || hardware == FrameGenHardware.GPU
+        val screen = ui
+        screen.device.text = when {
+            arch != null -> "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}   ·   " +
+                if (hardware == FrameGenHardware.GPU) "当前 GPU 补帧" else "当前 NPU 补帧"
+            hardware == FrameGenHardware.GPU -> "未适配 NPU   ·   ANVIL 使用 Vulkan GPU 补帧"
+            else -> "此安装包未包含本机的 NPU 型号，请在设置中选择 GPU 或检查构建选项"
+        }
+        listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = canPlay }
+        screen.engine.isEnabled = arch != null
+        screen.engine.text = when {
+            lsfg -> "LSFG  ▾"
+            hardware == FrameGenHardware.GPU -> "GPU 补帧  ▾"
+            else -> "NPU 补帧  ▾"
+        }
+        screen.hint.text = when {
+            lsfg -> "实验性 Hexagon Tier 2 · 720p / 1080p SDR，最高 31 fps"
+            hardware == FrameGenHardware.GPU ->
+                "ANVIL · Vulkan GPU 生成全部中间帧 · 1080p SDR，最高 31 fps"
+            else -> "ANVIL · NPU 生成中点，GPU 生成其余时刻 · 1080p SDR，最高 31 fps"
+        }
     }
 
     private fun selectEngine() {
         val ctx = requireContext()
-        val installed = FrameGen.dll(ctx).isFile
-        val choices = if (installed) arrayOf("ANVIL", "LSFG · 实验性", "更换 Lossless.dll", "删除 DLL 和模型缓存")
-            else arrayOf("ANVIL", "导入 Lossless.dll 使用 LSFG")
+        val hardware = FrameGen.hardware(ctx)
+        val backend = if (hardware == FrameGenHardware.GPU) "GPU" else "NPU"
+        val installed = Elite.available(ctx) != null && FrameGen.dll(ctx).isFile
+        val choices = if (installed)
+            arrayOf("ANVIL · $backend", "LSFG · 实验性（NPU / Hexagon）", "更换 Lossless.dll", "删除 DLL 和模型缓存")
+        else arrayOf("ANVIL · $backend", "导入 Lossless.dll 使用 LSFG")
         dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧引擎").setItems(choices) { _, i ->
             when {
-                i == 0 || i == 1 && installed -> {
-                    prefs.edit().putBoolean(FrameGen.LSFG, i == 1).apply()
+                i == 0 -> {
+                    prefs.edit().putBoolean(FrameGen.LSFG, false).apply()
+                    refreshEngine()
+                }
+                i == 1 && installed -> {
+                    // LSFG always runs on Hexagon; selecting it also makes the
+                    // hardware setting accurately reflect what is being used.
+                    prefs.edit().putBoolean(FrameGen.LSFG, true)
+                        .putString(FrameGen.HARDWARE, FrameGenHardware.NPU.value).apply()
                     refreshEngine()
                 }
                 i == 3 -> {

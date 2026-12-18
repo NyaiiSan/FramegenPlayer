@@ -76,7 +76,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((mpv / "video/out/opengl/context_android.c").read_text().count('fg_swap('), 1)
         self.assertEqual((mpv / "filters/user_filters.c").read_text().count("&vf_anvil,"), 1)
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)
-        self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 5)
+        self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 6)
 
 
 if __name__ == "__main__":

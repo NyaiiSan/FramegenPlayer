@@ -1,6 +1,6 @@
 # FrameGen Player
 
-基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。默认通过 FFmpeg 软解、Vulkan 运动补偿和 QNN HTP 上的 ANVIL-S 模型生成中间帧。也可以导入自己的模型，试用 DroidDeck 同源的 LSFG Hexagon Tier 2。
+基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。默认通过 FFmpeg 软解、Vulkan 运动补偿和 QNN HTP 上的 ANVIL-S 模型生成中间帧；也可在设置中选择不依赖 NPU 模型、完全由 Vulkan GPU 生成中间帧的 ANVIL GPU 路径。还可以导入自己的模型，试用 DroidDeck 同源的 LSFG Hexagon Tier 2。
 
 ## 手动构建
 
@@ -49,17 +49,22 @@
 
 首页可以选择关闭、2×、3×、4×，默认 ANVIL 2×。播放时点「补帧」可切换并记住倍率。倍率旁的省略号表示尚未收到生成记录。显示「补帧不可用」时，点开可查看原因。菜单还会显示当前状态、预计输出帧率和屏幕刷新率。估算值和系统刷新率都不能证明所有中间帧均已上屏。
 
+在「设置 → 常规 → 补帧硬件」选择 ANVIL 使用 **NPU** 或 **GPU**，默认 NPU，与已有安装和 2× 行为兼容。该开关只影响 ANVIL；LSFG 固定使用 Hexagon，因此在应用内选择 LSFG 时会将补帧硬件同步为 NPU，选择 GPU 后首页会改用 ANVIL GPU。播放中返回设置切换硬件，继续播放时会重建补帧滤镜并生效。
+
 | 路径 | 输入 | 实现 |
 | --- | --- | --- |
-| ANVIL | 1920×1080 | 正常 P 帧使用编码运动矢量，B 帧或缺少矢量时对相邻画面做分块运动估计。每对帧用 QNN 计算一次中点，3× 和 4× 的其他时刻由原帧、中点和 Vulkan 平滑后的运动场进行分块运动补偿。 |
+| ANVIL · NPU（默认） | 1920×1080 | 正常 P 帧使用编码运动矢量，B 帧或缺少矢量时对相邻画面做分块运动估计。每对原帧用 QNN 计算一次中点；3×、4× 的其他时刻由原帧、中点和同一份 GPU 平滑运动场在 Vulkan compute 中生成，不再在播放线程上用 CPU 逐像素补偿。 |
+| ANVIL · GPU | 1920×1080 | 不加载 QNN、HTP 库或 NPU 模型。运动矢量或分块估计得到的光流在 Vulkan 中平滑后，每个目标时间点都由着色器直接对相邻两张原帧做时间维插值。GPU 模式不增加 NPU 推理次数，适合 NPU 不开放或需要给其他任务留出 NPU 的设备；没有 ANVIL-S 残差修正，画质和速度应与 NPU 模式分开实测。 |
 | LSFG Tier 2（实验） | 1280×720 或 1920×1080 | 将软解帧转换为 RGBA 共享缓冲，按原始宽高的 80% 估计运动。Hexagon 在每个目标时间点合成画面，再转换回 YUV 交给 mpv。首次启动和跳转后需预热。 |
 
-两条路径面向逐行、8 位 YUV420P、SDR、约 24–30 fps 的横屏视频。使用软解，固定色彩转换以 BT.709 有限范围为基准。切镜检测、缺失时间戳、时间跳变等会让相应区间保留原帧。30 fps 选择 2×、3×、4× 时分别以 60、90、120 fps 为目标，24 fps 对应 48、72、96 fps。应用向系统申请刷新率，实际结果受系统策略、屏幕、解码、推理吞吐及温度影响。高倍率出现卡顿或重影时建议降至 2×。
+这些路径面向逐行、8 位 YUV420P、SDR、约 24–30 fps 的横屏视频。使用软解，固定色彩转换以 BT.709 有限范围为基准。切镜检测、缺失时间戳、时间跳变等会让相应区间保留原帧。30 fps 选择 2×、3×、4× 时分别以 60、90、120 fps 为目标，24 fps 对应 48、72、96 fps。应用向系统申请刷新率，实际结果受系统策略、屏幕、解码、推理吞吐及温度影响。高倍率出现卡顿或重影时建议降至 2×。
+
+高倍率优化的关键不是增加 NPU 推理次数：每对原帧仍然只计算一个中点，3× 需要再合成 1 张、4× 需要再合成 2 张。旧实现把这几张交给播放线程上的单线程 CPU 补偿，倍率越高越容易阻塞输入和 HTP 流水；现在 NPU 路径的分段原帧→中点、中点→原帧也交给 Vulkan，3×/4× 与 2× 不再增加 CPU 逐像素工作量。GPU 路径则把全部中间帧直接留在 GPU 上完成。两者仍受解码、显示队列、GPU 频率与温控影响，真机是否不掉帧应以「呈现」和 mpv「丢帧」读数为准。
 
 ### 使用 LSFG
 
 1. 在首页点「ANVIL ▾」，选择「导入 Lossless.dll」。使用自己持有的 Lossless Scaling 文件，最大 64 MiB。仅在本地解析模型数据，不执行 Windows DLL。请勿提交或上传此文件。
-2. 第一次播放时，服务准备模型并检测 FastRPC 和 Tier 2 能力。首次准备期间保留原帧。导入成功仅表示已复制文件。模型不兼容、DSP 不开放、映射失败或调用超时时尝试回到 ANVIL，720p 等 ANVIL 不支持的输入按原帧率播放。
+2. 第一次播放时，服务准备模型并检测 FastRPC 和 Tier 2 能力。首次准备期间保留原帧。导入成功仅表示已复制文件。模型不兼容、DSP 不开放、映射失败或调用超时时尝试回到 ANVIL；因为该路径要使用 Hexagon，应用会同时将补帧硬件记为 NPU。720p 等 ANVIL 不支持的输入按原帧率播放。
 3. 从相同菜单切换引擎，更换 DLL 或删除应用内副本和参数缓存。
 
 接入参考 [DroidDeck #3674](https://github.com/Droid-Deck/DroidDeck/pull/3674) 和 [#3999](https://github.com/Droid-Deck/DroidDeck/pull/3999)。本项目复用其底层 LSFG 引擎，由 mpv 负责视频时钟和显示，不依赖游戏窗口或系统注入。能使用 QNN 的手机仍可能拒绝运行自定义 DSP 模块。没有针对具体机型的上屏帧率承诺。
@@ -67,9 +72,10 @@
 ## 验证
 
 1. 本地、SMB 和 WebDAV 分别播放同一段 1080p 30 fps 横移视频，查看各倍率下的运动、音画同步和掉帧。再测 24 fps、含 B 帧、快速切镜、暂停恢复、跳转、连续播放和退出。
-2. 在 `adb logcat -s mpv` 中查找 `FrameGen: ANVIL` 或 `FrameGen: LSFG`。其中 `emitted` 为已输出的中间帧数，`input` 为输入帧数，`estimated` 为 ANVIL 使用画面估计的帧对数。检查 `ANVIL: bypass` 和 `LSFG Tier 2: unavailable`。持续播放 30 分钟还需单独测实际呈现间隔、温升和电量。
+2. 在 `adb logcat -s mpv` 中查找 `ANVIL VFI: NPU x3`、`ANVIL VFI: GPU x3`、`FrameGen: ANVIL` 或 `FrameGen: LSFG`。`ANVIL VFI` 给出实际滤镜参数；`FrameGen` 的 `emitted` 为已输出的中间帧数，`input` 为输入帧数，`estimated` 为 ANVIL 使用画面估计的帧对数。GPU 路径的前缀是 `ANVIL[GPU-only]`，不应出现 `QNN: initialized`；NPU 路径的 3×/4× 非中点帧由 GPU 生成，前缀仍为 `ANVIL[GPU/Q/async]`。检查 `ANVIL: bypass` 和 `LSFG Tier 2: unavailable`。持续播放 30 分钟还需单独测实际呈现间隔、温升和电量。
 3. 收藏子目录后完全退出应用再打开，验证一键访问、修改密码、移除和错误密码不覆盖原收藏。测试深色模式、动态配色开关和横竖屏。
-4. [早期可行性评估](Android-NPU-Framegen.md) 使用论文数据。当前构建基线为上述 Elite 系列。
+4. 在设置中切换 NPU / GPU 后返回首页开始播放，确认首页显示「NPU 补帧」或「GPU 补帧」，日志中的 `ANVIL VFI` 与设置一致。同一段 1080p 30 fps 横移视频分别测 NPU / GPU 的 2×、3×、4×，记录两组帧率、丢帧增量、发热和观感；再测试播放中切换硬件、切回 LSFG 自动选择 NPU、不支持 NPU 型号的 GPU 路径，以及 GPU 初始化失败时恢复原帧率。这些是待真机完成的验收项，自动化测试只覆盖时间点、编译、打包和偏好解析。
+5. [早期可行性评估](Android-NPU-Framegen.md) 使用论文数据。当前构建基线为上述 Elite 系列。
 
 ## 开发
 

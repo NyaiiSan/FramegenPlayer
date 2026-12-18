@@ -10,6 +10,19 @@ static inline double fg_time(double a, double b, int k, int mult)
     return a + (b - a) * k / mult;
 }
 
+// Map a synthetic timestamp to the half-interval available from an NPU
+// midpoint. Before the midpoint the endpoints are prev->mid, afterwards
+// mid->curr. The returned local t is in (0,1), and the original-flow scale is
+// 0.5 because each half covers only half of the input interval.
+static inline bool fg_midpoint_span(int k, int mult, float *t, float *flow_scale)
+{
+    if (k <= 0 || k >= mult || 2 * k == mult) return false;
+    *flow_scale = 0.5f;
+    *t = 2 * k < mult ? (float)(2 * k) / mult
+                      : (float)(2 * k - mult) / mult;
+    return true;
+}
+
 // Sample luma changes and histogram distance together to avoid treating a
 // camera pan as a cut simply because corresponding pixels changed.
 static bool fg_cut(const uint8_t *a, int sa, const uint8_t *b, int sb, int w, int h)

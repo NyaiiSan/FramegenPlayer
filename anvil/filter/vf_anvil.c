@@ -16,8 +16,9 @@
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
  *
  * ---
- * FrameGen: ANVIL midpoint + motion compensation or LSFG Hexagon Tier 2.
- * Usage: --vf=anvil=mult=3:lsfg=no
+ * FrameGen: ANVIL midpoint + GPU motion compensation, Vulkan-only GPU
+ * interpolation, or LSFG Hexagon Tier 2.
+ * Usage: --vf=anvil=mult=4:lsfg=no:gpu=no
  */
 
 // ====================================================================
@@ -66,6 +67,7 @@
 #include "warp_pack_spv.h"
 #include "warp_pack_quant_spv.h"
 #include "residual_yuv_spv.h"
+#include "warp_yuv_spv.h"
 
 // ====================================================================
 // Section 2: Constants and thread configuration
@@ -114,6 +116,12 @@ struct pc_residual_yuv {
     float out_scale;
     int32_t out_offset;
     int32_t qnn_ok;
+};
+
+struct pc_warp_yuv {
+    int32_t W, H, sW, sH, y_stride, uv_stride, u_off, v_off;
+    float t;
+    float flow_scale;
 };
 
 struct vk_compute {
@@ -185,6 +193,15 @@ struct vk_compute {
     VkDeviceMemory y_mem, u_mem, v_mem;
     uint8_t *y_ptr, *u_ptr, *v_ptr;
     VkDeviceSize y_size, u_size, v_size;
+
+    // GPU temporal warp: prev/curr/midpoint packed YUV -> Y/U/V.
+    VkPipeline warp_yuv_pipe;
+    VkPipelineLayout warp_yuv_layout;
+    VkDescriptorSetLayout warp_yuv_dsl;
+    VkDescriptorSet warp_yuv_ds;
+    VkBuffer mid_yuv_buf;
+    VkDeviceMemory mid_yuv_mem;
+    uint8_t *mid_yuv_ptr;
 
     int ready;
     int W, H, sW, sH;
@@ -429,6 +446,22 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
     };
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &dslci_residual_yuv, NULL, &vk->residual_yuv_dsl), fail);
 
+    // GPU temporal warp: flow_x/y, frame A/B, Y/U/V output.
+    VkDescriptorSetLayoutBinding warp_yuv_bindings[7];
+    for (int i = 0; i < 7; i++) {
+        warp_yuv_bindings[i] = (VkDescriptorSetLayoutBinding){
+            .binding = i,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .descriptorCount = 1,
+            .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        };
+    }
+    VkDescriptorSetLayoutCreateInfo dslci_warp_yuv = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 7, .pBindings = warp_yuv_bindings,
+    };
+    VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &dslci_warp_yuv, NULL, &vk->warp_yuv_dsl), fail);
+
     // --- Pipeline layouts (with push constants) ---
     VkPushConstantRange pc_med = {
         .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
@@ -485,6 +518,17 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
     };
     VK_CHECK(vkCreatePipelineLayout(vk->device, &plci_residual_yuv, NULL, &vk->residual_yuv_layout), fail);
 
+    VkPushConstantRange pc_warp_yuv = {
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+        .offset = 0, .size = sizeof(struct pc_warp_yuv),
+    };
+    VkPipelineLayoutCreateInfo plci_warp_yuv = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &vk->warp_yuv_dsl,
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &pc_warp_yuv,
+    };
+    VK_CHECK(vkCreatePipelineLayout(vk->device, &plci_warp_yuv, NULL, &vk->warp_yuv_layout), fail);
+
     // --- Compute pipelines ---
     vk->median_pipe = vk_create_pipeline(vk->device, vk->median_layout,
                                           median5_spv, median5_spv_len);
@@ -496,8 +540,10 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
                                               warp_pack_quant_spv, warp_pack_quant_spv_len);
     vk->residual_yuv_pipe = vk_create_pipeline(vk->device, vk->residual_yuv_layout,
                                                 residual_yuv_spv, residual_yuv_spv_len);
+    vk->warp_yuv_pipe = vk_create_pipeline(vk->device, vk->warp_yuv_layout,
+                                            warp_yuv_spv, warp_yuv_spv_len);
     if (!vk->median_pipe || !vk->gauss_pipe || !vk->warp_pipe || !vk->warp_quant_pipe
-        || !vk->residual_yuv_pipe) {
+        || !vk->residual_yuv_pipe || !vk->warp_yuv_pipe) {
         MP_WARN(f, "Vulkan: pipeline creation failed\n");
         goto fail;
     }
@@ -556,6 +602,8 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
     vk->v_size = vk->u_size;
     if (vk_create_ssbo(vk->device, vk->physDev, &vk->qnn_out_buf, &vk->qnn_out_mem,
                         (void **)&vk->qnn_out_ptr, vk->qnn_out_size) < 0 ||
+        vk_create_ssbo(vk->device, vk->physDev, &vk->mid_yuv_buf, &vk->mid_yuv_mem,
+                        (void **)&vk->mid_yuv_ptr, yuv_size) < 0 ||
         vk_create_ssbo(vk->device, vk->physDev, &vk->y_buf, &vk->y_mem,
                         (void **)&vk->y_ptr, vk->y_size) < 0 ||
         vk_create_ssbo(vk->device, vk->physDev, &vk->u_buf, &vk->u_mem,
@@ -569,14 +617,14 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
 
     // --- Descriptor pool ---
     // 2 median (2 SSBO each) + 4 gauss (2 SSBO each) + 1 warp (8 SSBO) + 1 warp_quant (5 SSBO)
-    // + 1 residual_yuv (5 SSBO) = 30 descriptors, 9 sets
+    // + 1 residual_yuv (5 SSBO) + 1 warp_yuv (7 SSBO) = 37 descriptors, 10 sets
     VkDescriptorPoolSize poolSize = {
         .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        .descriptorCount = 30,
+        .descriptorCount = 37,
     };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 9,
+        .maxSets = 10,
         .poolSizeCount = 1, .pPoolSizes = &poolSize,
     };
     VK_CHECK(vkCreateDescriptorPool(vk->device, &dpci, NULL, &vk->dpool), fail);
@@ -630,6 +678,15 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
         };
         VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, &vk->residual_yuv_ds), fail);
     }
+    // 1 warp_yuv set
+    {
+        VkDescriptorSetAllocateInfo ai = {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = vk->dpool,
+            .descriptorSetCount = 1, .pSetLayouts = &vk->warp_yuv_dsl,
+        };
+        VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, &vk->warp_yuv_ds), fail);
+    }
 
     // --- Bind SSBOs to descriptor sets ---
     // median_ds[0]: fx: sm_fx_a(in) -> sm_fx_b(out)
@@ -676,6 +733,16 @@ static int vk_init(struct vk_compute *vk, struct mp_filter *f, int W, int H)
     vk_write_ds_ssbo(vk->device, vk->residual_yuv_ds, 3, vk->u_buf, vk->u_size);
     vk_write_ds_ssbo(vk->device, vk->residual_yuv_ds, 4, vk->v_buf, vk->v_size);
 
+    // warp_yuv_ds: final smoothed flow + A/B YUV, writing Y/U/V. Bindings 2/3
+    // are updated per interval because NPU mode may use prev/mid or mid/curr.
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 0, vk->sm_fx_b, sm_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 1, vk->sm_fy_b, sm_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 2, vk->prev_yuv_buf, yuv_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 3, vk->curr_yuv_buf, yuv_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 4, vk->y_buf, vk->y_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 5, vk->u_buf, vk->u_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 6, vk->v_buf, vk->v_size);
+
     vk->ready = 1;
 
     VkPhysicalDeviceProperties devProps;
@@ -714,7 +781,8 @@ static void vk_pack_yuv(uint8_t *dst, const uint8_t *Y, int ys,
 }
 
 // Record and submit the GPU command buffer for Phase 1b + Phase 2
-// use_quant: 0 = float warp (warp_pack), 1 = uint8 quantized warp (warp_pack_quant)
+// use_quant: -1 = smooth flow only, 0 = float warp (warp_pack),
+//             1 = uint8 quantized warp (warp_pack_quant)
 static void vk_dispatch(struct vk_compute *vk, int y_stride, int uv_stride,
                          int u_off, int v_off,
                          int use_quant, float inv_scale, int offset)
@@ -821,7 +889,8 @@ static void vk_dispatch(struct vk_compute *vk, int y_stride, int uv_stride,
         0, 1, &compute_barrier, 0, NULL, 0, NULL);
 
     // --- Warp+pack: full resolution ---
-    if (use_quant) {
+    // A GPU-only temporal warp only needs the smoothed quarter-resolution flow.
+    if (use_quant >= 0 && use_quant) {
         // Quantized path: warp_pack_quant shader outputs uint8 NHWC
         struct pc_warp_quant pcwq = {
             .W = vk->W, .H = vk->H, .sW = vk->sW, .sH = vk->sH,
@@ -839,7 +908,7 @@ static void vk_dispatch(struct vk_compute *vk, int y_stride, int uv_stride,
         vkCmdPushConstants(vk->cmd, vk->warp_quant_layout,
             VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pcwq), &pcwq);
         vkCmdDispatch(vk->cmd, gx_wq, gy_wq, 1);
-    } else {
+    } else if (use_quant >= 0) {
         // Float path: warp_pack shader outputs float NHWC + blend
         struct pc_warp pcw = {
             .W = vk->W, .H = vk->H, .sW = vk->sW, .sH = vk->sH,
@@ -875,6 +944,89 @@ static void vk_dispatch(struct vk_compute *vk, int y_stride, int uv_stride,
     };
     vkQueueSubmit(vk->queue, 1, &submit, VK_NULL_HANDLE);
     vkQueueWaitIdle(vk->queue);
+}
+
+// Smooth the quarter-resolution flow without touching QNN or its NHWC output.
+static void vk_dispatch_flow(struct vk_compute *vk)
+{
+    vk_dispatch(vk, 0, 0, 0, 0, -1, 0.0f, 0);
+}
+
+// Warp packed YUV frame A toward B by t in [0,1]. flow_scale is 1 for a full
+// input-frame interval and 0.5 for a half interval (prev/mid or mid/curr).
+// The result is left in vk->y/u/v so the caller can copy it into an mp_image.
+static void vk_dispatch_warp_yuv(struct vk_compute *vk, VkBuffer frame_a, VkBuffer frame_b,
+                                 float t, float flow_scale)
+{
+    // Descriptor sets are not in use between submissions. Update the two frame
+    // bindings because NPU mode alternates prev/mid and mid/curr.
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 2, frame_a, vk->yuv_buf_size);
+    vk_write_ds_ssbo(vk->device, vk->warp_yuv_ds, 3, frame_b, vk->yuv_buf_size);
+
+    memset(vk->y_ptr, 0, vk->y_size);
+    memset(vk->u_ptr, 0, vk->u_size);
+    memset(vk->v_ptr, 0, vk->v_size);
+
+    vkResetCommandBuffer(vk->cmd, 0);
+    VkCommandBufferBeginInfo beginInfo = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    vkBeginCommandBuffer(vk->cmd, &beginInfo);
+
+    VkMemoryBarrier host_barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+    };
+    vkCmdPipelineBarrier(vk->cmd,
+        VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0, 1, &host_barrier, 0, NULL, 0, NULL);
+
+    struct pc_warp_yuv pc = {
+        .W = vk->W, .H = vk->H, .sW = vk->sW, .sH = vk->sH,
+        .y_stride = vk->W, .uv_stride = vk->W / 2,
+        .u_off = vk->W * vk->H,
+        .v_off = vk->W * vk->H + (vk->W / 2) * (vk->H / 2),
+        .t = t, .flow_scale = flow_scale,
+    };
+    vkCmdBindPipeline(vk->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk->warp_yuv_pipe);
+    vkCmdBindDescriptorSets(vk->cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+        vk->warp_yuv_layout, 0, 1, &vk->warp_yuv_ds, 0, NULL);
+    vkCmdPushConstants(vk->cmd, vk->warp_yuv_layout,
+        VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+
+    // Each invocation handles 2 rows x 4 luma pixels (local_size 16x8).
+    uint32_t gx = ((vk->W / 4) + 15) / 16;
+    uint32_t gy = ((vk->H / 2) + 7) / 8;
+    vkCmdDispatch(vk->cmd, gx, gy, 1);
+
+    VkMemoryBarrier read_barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+    };
+    vkCmdPipelineBarrier(vk->cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        0, 1, &read_barrier, 0, NULL, 0, NULL);
+
+    vkEndCommandBuffer(vk->cmd);
+    VkSubmitInfo submit = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1, .pCommandBuffers = &vk->cmd,
+    };
+    vkQueueSubmit(vk->queue, 1, &submit, VK_NULL_HANDLE);
+    vkQueueWaitIdle(vk->queue);
+}
+
+static void vk_copy_warped_yuv(struct vk_compute *vk, struct mp_image *out)
+{
+    for (int y = 0; y < vk->H; y++)
+        memcpy(out->planes[0] + y * out->stride[0], vk->y_ptr + y * vk->W, vk->W);
+    for (int y = 0; y < vk->H / 2; y++) {
+        memcpy(out->planes[1] + y * out->stride[1], vk->u_ptr + y * (vk->W / 2), vk->W / 2);
+        memcpy(out->planes[2] + y * out->stride[2], vk->v_ptr + y * (vk->W / 2), vk->W / 2);
+    }
 }
 
 // Record and submit the GPU command buffer for Phase 4 residual+YUV conversion
@@ -939,16 +1091,19 @@ static void vk_cleanup(struct vk_compute *vk)
     if (vk->warp_pipe)    vkDestroyPipeline(vk->device, vk->warp_pipe, NULL);
     if (vk->warp_quant_pipe) vkDestroyPipeline(vk->device, vk->warp_quant_pipe, NULL);
     if (vk->residual_yuv_pipe) vkDestroyPipeline(vk->device, vk->residual_yuv_pipe, NULL);
+    if (vk->warp_yuv_pipe) vkDestroyPipeline(vk->device, vk->warp_yuv_pipe, NULL);
     if (vk->median_layout) vkDestroyPipelineLayout(vk->device, vk->median_layout, NULL);
     if (vk->gauss_layout)  vkDestroyPipelineLayout(vk->device, vk->gauss_layout, NULL);
     if (vk->warp_layout)   vkDestroyPipelineLayout(vk->device, vk->warp_layout, NULL);
     if (vk->warp_quant_layout) vkDestroyPipelineLayout(vk->device, vk->warp_quant_layout, NULL);
     if (vk->residual_yuv_layout) vkDestroyPipelineLayout(vk->device, vk->residual_yuv_layout, NULL);
+    if (vk->warp_yuv_layout) vkDestroyPipelineLayout(vk->device, vk->warp_yuv_layout, NULL);
     if (vk->median_dsl)   vkDestroyDescriptorSetLayout(vk->device, vk->median_dsl, NULL);
     if (vk->gauss_dsl)    vkDestroyDescriptorSetLayout(vk->device, vk->gauss_dsl, NULL);
     if (vk->warp_dsl)     vkDestroyDescriptorSetLayout(vk->device, vk->warp_dsl, NULL);
     if (vk->warp_quant_dsl) vkDestroyDescriptorSetLayout(vk->device, vk->warp_quant_dsl, NULL);
     if (vk->residual_yuv_dsl) vkDestroyDescriptorSetLayout(vk->device, vk->residual_yuv_dsl, NULL);
+    if (vk->warp_yuv_dsl) vkDestroyDescriptorSetLayout(vk->device, vk->warp_yuv_dsl, NULL);
     if (vk->dpool)        vkDestroyDescriptorPool(vk->device, vk->dpool, NULL);
     if (vk->cmdPool)      vkDestroyCommandPool(vk->device, vk->cmdPool, NULL);
 
@@ -964,6 +1119,7 @@ static void vk_cleanup(struct vk_compute *vk)
     vk_free_ssbo(vk->device, vk->blend_b_buf, vk->blend_b_mem);
     vk_free_ssbo(vk->device, vk->nhwc_u8_buf, vk->nhwc_u8_mem);
     vk_free_ssbo(vk->device, vk->qnn_out_buf, vk->qnn_out_mem);
+    vk_free_ssbo(vk->device, vk->mid_yuv_buf, vk->mid_yuv_mem);
     vk_free_ssbo(vk->device, vk->y_buf, vk->y_mem);
     vk_free_ssbo(vk->device, vk->u_buf, vk->u_mem);
     vk_free_ssbo(vk->device, vk->v_buf, vk->v_mem);
@@ -2036,11 +2192,12 @@ enum anvil_state {
     STATE_HAVE_CURR,     // interpolated already output, output stored curr next
 };
 
-struct fg_opts { int mult; bool lsfg; };
+struct fg_opts { int mult; bool lsfg; bool gpu; };
 
 struct priv {
     int mult, next, count, emitted, estimated;
     bool lsfg;
+    bool gpu;
     struct lsfg_video service;
     struct mp_image *generated[3];
     enum anvil_state state;
@@ -2804,6 +2961,62 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
     }
 }
 
+static void clear_outputs(struct priv *p);
+
+// GPU-only interpolation does not load QNN at all. The existing block-motion /
+// encoded-MV flow is smoothed by the same Vulkan filters as ANVIL, then every
+// synthetic timestamp is warped directly from prev and curr. This keeps all
+// 2x/3x/4x frames on the GPU instead of asking a single NPU midpoint to carry
+// the extra 3x/4x timestamps through CPU compensation.
+static int compute_interpolated_gpu(struct priv *p, struct mp_filter *f,
+                                    struct mp_image *prev, struct mp_image *curr,
+                                    const AVMotionVector *mvs, int n_mvs)
+{
+    int W = curr->w, H = curr->h;
+    double t_total = get_time_ms();
+
+    if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
+    int dH, dW;
+    downsample(p->flow_x, p->vk.sm_fx_a_ptr, H, W, PA_DS, &dH, &dW);
+    downsample(p->flow_y, p->vk.sm_fy_a_ptr, H, W, PA_DS, &dH, &dW);
+
+    int y_stride, uv_stride, u_off, v_off;
+    vk_pack_yuv(p->vk.prev_yuv_ptr,
+                prev->planes[0], prev->stride[0],
+                prev->planes[1], prev->stride[1],
+                prev->planes[2], prev->stride[2],
+                W, H, &y_stride, &uv_stride, &u_off, &v_off);
+    vk_pack_yuv(p->vk.curr_yuv_ptr,
+                curr->planes[0], curr->stride[0],
+                curr->planes[1], curr->stride[1],
+                curr->planes[2], curr->stride[2],
+                W, H, &y_stride, &uv_stride, &u_off, &v_off);
+    vk_dispatch_flow(&p->vk);
+
+    double t_flow = get_time_ms() - t_total;
+    double t_warp = get_time_ms();
+    for (int k = 1; k < p->mult; k++) {
+        struct mp_image *img = mp_image_alloc(curr->imgfmt, W, H);
+        if (!img) {
+            MP_WARN(f, "ANVIL: bypass, GPU output allocation failed\n");
+            clear_outputs(p);
+            return -1;
+        }
+        mp_image_copy_attributes(img, curr);
+        vk_dispatch_warp_yuv(&p->vk, p->vk.prev_yuv_buf, p->vk.curr_yuv_buf,
+                             (float)k / p->mult, 1.0f);
+        vk_copy_warped_yuv(&p->vk, img);
+        p->generated[k - 1] = img;
+    }
+    p->count = p->mult - 1;
+
+    double t_all = get_time_ms() - t_total;
+    if (p->frame_count % p->log_interval == 0)
+        MP_INFO(f, "ANVIL[GPU-only]: total=%.1fms  flow=%.1f  warp(%dx)=%.1f\n",
+                t_all, t_flow, p->mult - 1, get_time_ms() - t_warp);
+    return 0;
+}
+
 // ====================================================================
 // Section 10: Frame doubling state machine
 // ====================================================================
@@ -2822,10 +3035,40 @@ static void expand_midpoint(struct priv *p, struct mp_image *mid)
         mp_image_unrefp(&mid);
         return;
     }
+    bool gpu_warp = p->vk.ready && p->vk.warp_yuv_pipe && p->vk.W == curr->w &&
+                    p->vk.H == curr->h;
+    if (gpu_warp) {
+        int ys, uvs, uo, vo;
+        vk_pack_yuv(p->vk.mid_yuv_ptr,
+                    mid->planes[0], mid->stride[0],
+                    mid->planes[1], mid->stride[1],
+                    mid->planes[2], mid->stride[2],
+                    curr->w, curr->h, &ys, &uvs, &uo, &vo);
+    }
     for (int k = 1; k < p->mult; k++) {
         if (2*k == p->mult) {
             p->generated[k-1] = mp_image_new_ref(mid);
+        } else if (gpu_warp) {
+            struct mp_image *img = mp_image_alloc(curr->imgfmt, curr->w, curr->h);
+            if (img) {
+                mp_image_copy_attributes(img, curr);
+                // Each half of the original interval has half the total flow.
+                VkBuffer a, b;
+                float local_t, flow_scale;
+                fg_midpoint_span(k, p->mult, &local_t, &flow_scale);
+                if (2*k < p->mult) {
+                    a = p->vk.prev_yuv_buf;
+                    b = p->vk.mid_yuv_buf;
+                } else {
+                    a = p->vk.mid_yuv_buf;
+                    b = p->vk.curr_yuv_buf;
+                }
+                vk_dispatch_warp_yuv(&p->vk, a, b, local_t, flow_scale);
+                vk_copy_warped_yuv(&p->vk, img);
+            }
+            p->generated[k-1] = img;
         } else {
+            // Kept for non-Vulkan callers of the shared filter code.
             struct mp_image *src = 2*k < p->mult ? p->prev : curr;
             struct mp_image *img = mp_image_alloc(curr->imgfmt, curr->w, curr->h);
             if (img) {
@@ -2931,8 +3174,9 @@ static void f_process(struct mp_filter *f)
     }
     if (!pair) goto passthrough;
 
-    // Initialize QNN on first frame
-    if (!p->qnn_checked) {
+    // Initialize QNN on first frame. The GPU backend never loads the vendor NPU
+    // runtime and therefore also works on devices without an ANVIL model.
+    if (!p->gpu && !p->qnn_checked) {
         p->qnn_checked = 1;
         if (qnn_init(&p->qnn, f, W, H) == 0) {
             MP_INFO(f, "ANVIL: QNN HTP ready at %s\n", qnn_get_dir());
@@ -2952,13 +3196,13 @@ static void f_process(struct mp_filter *f)
         }
     }
 
-    if (!p->qnn.ready || !p->vk.ready) {
+    if (!p->vk.ready || (!p->gpu && !p->qnn.ready)) {
         mp_pin_in_write(f->ppins[1], frame);
         return;
     }
 
     // Start HTP async thread on first frame (after QNN init)
-    if (p->qnn.ready && !p->htp_thread_created) {
+    if (!p->gpu && p->qnn.ready && !p->htp_thread_created) {
         pthread_mutex_init(&p->htp_mutex, NULL);
         pthread_cond_init(&p->htp_ready_cond, NULL);
         pthread_cond_init(&p->htp_start_cond, NULL);
@@ -2988,8 +3232,9 @@ static void f_process(struct mp_filter *f)
     }
 
     if (p->frame_count % 60 == 1) {
-        MP_INFO(f, "ANVIL: frame %d, %dx%d, %d MVs, qnn=%d, async=%d\n",
-                p->frame_count, W, H, n_mvs, p->qnn.ready, p->htp_thread_created);
+        MP_INFO(f, "ANVIL: frame %d, %dx%d, %d MVs, backend=%s, qnn=%d, async=%d\n",
+                p->frame_count, W, H, n_mvs, p->gpu ? "GPU" : "NPU",
+                p->qnn.ready, p->htp_thread_created);
     }
 
     alloc_workspace(p, W, H);
@@ -2998,6 +3243,14 @@ static void f_process(struct mp_filter *f)
         p->estimated++;
         fg_motion(p->prev->planes[0], p->prev->stride[0], mpi->planes[0],
                   mpi->stride[0], W, H, p->flow_x, p->flow_y);
+    }
+    if (p->gpu) {
+        if (compute_interpolated_gpu(p, f, p->prev, mpi, mvs, n_mvs) != 0)
+            goto passthrough;
+        p->stored_curr = frame;
+        p->state = STATE_HAVE_CURR;
+        mp_filter_internal_mark_progress(f);
+        return;
     }
     if (p->qnn.input_is_quantized && p->htp_thread_created) {
         p->pend[p->pend_cur].t_total = get_time_ms();
@@ -3093,6 +3346,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     const struct fg_opts *opts = options;
     p->mult = opts->mult;
     p->lsfg = opts->lsfg;
+    p->gpu = opts->gpu && !p->lsfg;
     talloc_free(options);
 
     p->state = STATE_NEED_INPUT;
@@ -3105,7 +3359,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     mp_filter_add_pin(f, MP_PIN_IN, "in");
     mp_filter_add_pin(f, MP_PIN_OUT, "out");
 
-    MP_INFO(f, "ANVIL VFI: %s x%d\n", p->lsfg ? "LSFG Tier 2" : "QNN", p->mult);
+    MP_INFO(f, "ANVIL VFI: %s x%d\n", p->lsfg ? "LSFG Tier 2" : p->gpu ? "GPU" : "NPU", p->mult);
     return f;
 }
 
@@ -3113,6 +3367,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
 static const m_option_t fg_fields[] = {
     {"mult", OPT_INT(mult), M_RANGE(2, 4)},
     {"lsfg", OPT_BOOL(lsfg)},
+    {"gpu", OPT_BOOL(gpu)},
     {0}
 };
 
@@ -3121,7 +3376,7 @@ const struct mp_user_filter_entry vf_anvil = {
         .description = "ANVIL video frame interpolation",
         .name = "anvil",
         .priv_size = sizeof(struct fg_opts),
-        .priv_defaults = &(const struct fg_opts){ .mult = 2 },
+        .priv_defaults = &(const struct fg_opts){ .mult = 2, .lsfg = false, .gpu = false },
         .options = fg_fields,
     },
     .create = f_create,

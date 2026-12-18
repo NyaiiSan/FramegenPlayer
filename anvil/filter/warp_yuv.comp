@@ -1,0 +1,142 @@
+#version 450
+// GPU-only temporal warping used by both interpolation backends:
+//   * GPU backend: prev -> curr for every synthetic timestamp.
+//   * NPU backend: prev -> ANVIL midpoint and midpoint -> curr for 3x/4x.
+//
+// The flow field is the one already smoothed on the GPU at quarter resolution.
+// Every invocation produces a 2-row by 4-column luma block (two 2x2 chroma
+// blocks). Four Y bytes are packed into one aligned uint32 and stored directly,
+// avoiding per-pixel atomics. The two U and two V bytes share one 32-bit word
+// with the adjacent invocation, assembled with one atomicOr each.
+// Only the ANVIL 1920x1080 format reaches this shader, so rows and chroma
+// words are always complete.
+
+layout(local_size_x = 16, local_size_y = 8) in;
+
+layout(set=0, binding=0) readonly  buffer FlowX  { float flow_x[]; };
+layout(set=0, binding=1) readonly  buffer FlowY  { float flow_y[]; };
+layout(set=0, binding=2) readonly  buffer FrameA { uint frame_a[]; };
+layout(set=0, binding=3) readonly  buffer FrameB { uint frame_b[]; };
+layout(set=0, binding=4)           buffer YOut   { uint y_out[]; };
+layout(set=0, binding=5)           buffer UOut   { uint u_out[]; };
+layout(set=0, binding=6)           buffer VOut   { uint v_out[]; };
+
+layout(push_constant) uniform Params {
+    int W, H, sW, sH;
+    int y_stride, uv_stride;
+    int u_off, v_off;
+    float t;            // position between A (0) and B (1)
+    float flow_scale;   // 1 for a full input interval, 0.5 for half an interval
+};
+
+#define READ_A(off) float((frame_a[(off)>>2] >> uint(((off)&3)*8)) & 0xFFu)
+#define READ_B(off) float((frame_b[(off)>>2] >> uint(((off)&3)*8)) & 0xFFu)
+
+float bilerp4(float v00, float v10, float v01, float v11, float wx, float wy) {
+    return mix(mix(v00, v10, wx), mix(v01, v11, wx), wy);
+}
+
+float sample_plane_a(int offset, int stride, int width, int height, float sx, float sy) {
+    int x0 = int(floor(sx));
+    int y0 = int(floor(sy));
+    float wx = sx - float(x0);
+    float wy = sy - float(y0);
+    int x1 = clamp(x0 + 1, 0, width - 1);
+    int y1 = clamp(y0 + 1, 0, height - 1);
+    x0 = clamp(x0, 0, width - 1);
+    y0 = clamp(y0, 0, height - 1);
+    return bilerp4(READ_A(offset + y0 * stride + x0), READ_A(offset + y0 * stride + x1),
+                    READ_A(offset + y1 * stride + x0), READ_A(offset + y1 * stride + x1), wx, wy);
+}
+
+float sample_plane_b(int offset, int stride, int width, int height, float sx, float sy) {
+    int x0 = int(floor(sx));
+    int y0 = int(floor(sy));
+    float wx = sx - float(x0);
+    float wy = sy - float(y0);
+    int x1 = clamp(x0 + 1, 0, width - 1);
+    int y1 = clamp(y0 + 1, 0, height - 1);
+    x0 = clamp(x0, 0, width - 1);
+    y0 = clamp(y0, 0, height - 1);
+    return bilerp4(READ_B(offset + y0 * stride + x0), READ_B(offset + y0 * stride + x1),
+                    READ_B(offset + y1 * stride + x0), READ_B(offset + y1 * stride + x1), wx, wy);
+}
+
+vec3 sample_a_yuv(float sx, float sy) {
+    int cW = W >> 1;
+    int cH = H >> 1;
+    return vec3(sample_plane_a(0, y_stride, W, H, sx, sy),
+                sample_plane_a(u_off, uv_stride, cW, cH, sx * 0.5, sy * 0.5),
+                sample_plane_a(v_off, uv_stride, cW, cH, sx * 0.5, sy * 0.5));
+}
+
+vec3 sample_b_yuv(float sx, float sy) {
+    int cW = W >> 1;
+    int cH = H >> 1;
+    return vec3(sample_plane_b(0, y_stride, W, H, sx, sy),
+                sample_plane_b(u_off, uv_stride, cW, cH, sx * 0.5, sy * 0.5),
+                sample_plane_b(v_off, uv_stride, cW, cH, sx * 0.5, sy * 0.5));
+}
+
+vec2 upsample_flow(int x, int y) {
+    float fsy = float(y) * float(sH) / float(H);
+    float fsx = float(x) * float(sW) / float(W);
+    int fx0 = clamp(int(floor(fsx)), 0, sW - 1);
+    int fy0 = clamp(int(floor(fsy)), 0, sH - 1);
+    int fx1 = clamp(fx0 + 1, 0, sW - 1);
+    int fy1 = clamp(fy0 + 1, 0, sH - 1);
+    float fwx = fsx - float(fx0);
+    float fwy = fsy - float(fy0);
+    return vec2(
+        bilerp4(flow_x[fy0 * sW + fx0], flow_x[fy0 * sW + fx1],
+                flow_x[fy1 * sW + fx0], flow_x[fy1 * sW + fx1], fwx, fwy),
+        bilerp4(flow_y[fy0 * sW + fx0], flow_y[fy0 * sW + fx1],
+                flow_y[fy1 * sW + fx0], flow_y[fy1 * sW + fx1], fwx, fwy)) * flow_scale;
+}
+
+vec3 warped_yuv(int x, int y) {
+    vec2 mv = upsample_flow(x, y);
+    float px = float(x);
+    float py = float(y);
+    vec3 a = sample_a_yuv(px - t * mv.x, py - t * mv.y);
+    vec3 b = sample_b_yuv(px + (1.0 - t) * mv.x, py + (1.0 - t) * mv.y);
+    return mix(a, b, t);
+}
+
+uint to_byte(float value) {
+    return uint(clamp(value + 0.5, 0.0, 255.0));
+}
+
+void main() {
+    int cy = int(gl_GlobalInvocationID.y);
+    int px = int(gl_GlobalInvocationID.x) * 4;
+    int py = cy * 2;
+    if (px >= W || py >= H) return;
+
+    uint y_top = 0u;
+    uint y_bottom = 0u;
+    vec3 chroma_left = vec3(0.0);
+    vec3 chroma_right = vec3(0.0);
+    for (int dx = 0; dx < 4; dx++) {
+        vec3 top = warped_yuv(px + dx, py);
+        vec3 bottom = warped_yuv(px + dx, py + 1);
+        y_top |= to_byte(top.x) << uint(dx * 8);
+        y_bottom |= to_byte(bottom.x) << uint(dx * 8);
+        if (dx < 2)
+            chroma_left += top + bottom;
+        else
+            chroma_right += top + bottom;
+    }
+    y_out[(py * y_stride + px) >> 2] = y_top;
+    y_out[((py + 1) * y_stride + px) >> 2] = y_bottom;
+
+    vec3 left = chroma_left * 0.25;
+    vec3 right = chroma_right * 0.25;
+    uint u_pair = to_byte(left.y) | (to_byte(right.y) << 8);
+    uint v_pair = to_byte(left.z) | (to_byte(right.z) << 8);
+    int chroma_x = px >> 1;
+    int word = (cy * uv_stride + chroma_x) >> 2;
+    uint shift = uint((chroma_x & 3) * 8);
+    atomicOr(u_out[word], u_pair << shift);
+    atomicOr(v_out[word], v_pair << shift);
+}

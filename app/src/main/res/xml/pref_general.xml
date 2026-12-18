@@ -40,6 +40,16 @@
         android:title="@string/pref_hardware_decoding_title" />
 
     <ListPreference
+        android:defaultValue="npu"
+        app:iconSpaceReserved="false"
+        app:useSimpleSummaryProvider="true"
+        app:dialogMessage="@string/pref_frame_generation_hardware_summary"
+        android:key="framegen_hardware"
+        android:entries="@array/frame_generation_hardware_entries"
+        android:entryValues="@array/frame_generation_hardware_values"
+        android:title="@string/pref_frame_generation_hardware_title" />
+
+    <ListPreference
         android:defaultValue="@string/pref_background_play_default"
         app:iconSpaceReserved="false"
         android:key="background_play"

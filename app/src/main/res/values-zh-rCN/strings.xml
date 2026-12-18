@@ -85,6 +85,9 @@
     <string name="pref_hardware_decoding_title">硬件解码</string>
     <string name="pref_hardware_decoding_summary">选择此项将在回退到软件解码之前尝试硬件解码</string>
 
+    <string name="pref_frame_generation_hardware_title">补帧硬件</string>
+    <string name="pref_frame_generation_hardware_summary">选择 ANVIL 使用 NPU 或 GPU 补帧。3×/4× 的其余中间帧由 GPU 生成；LSFG 固定使用 Hexagon。</string>
+
     <string name="pref_background_play_title">后台播放</string>
     <string name="pref_background_play_summary">何时在后台自动恢复播放</string>
 

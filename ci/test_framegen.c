@@ -32,10 +32,21 @@ int main(void)
             assert(t > prior && t < 10.04);
             assert(fabs(t-prior-0.04/n) < 1e-12);
             prior = t;
+            float local_t, flow_scale;
+            if (2 * k == n) {
+                assert(!fg_midpoint_span(k, n, &local_t, &flow_scale));
+            } else {
+                assert(fg_midpoint_span(k, n, &local_t, &flow_scale));
+                assert(flow_scale == 0.5f && local_t > 0.0f && local_t < 1.0f);
+                // prev->mid covers t*2 of the first half, mid->curr the second half.
+                float expected = k < n / 2.0f ? (float)(2 * k) / n
+                                             : (float)(2 * k - n) / n;
+                assert(fabsf(local_t - expected) < 1e-6f);
+            }
             fg_warp(out, W, 2*k < n ? a : b, W, mid, W, W, H, 1, fx, fy, (float)k/n);
             assert(out[32*W+32] == (32-12*k/n)*2);
             fg_warp(out, W/2, a, W/2, mid, W/2, W/2, H/2, 2, fx, fy, (float)k/n);
         }
     }
-    puts("Motion, scene cut, temporal positions and 2x/3x/4x timing passed");
+    puts("Motion, scene cut, temporal positions and 2x/3x/4x GPU half-interval timing passed");
 }

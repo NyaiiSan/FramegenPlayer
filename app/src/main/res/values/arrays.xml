@@ -166,4 +166,12 @@
         <item>playpause</item>
         <item>custom</item>
     </string-array>
+    <string-array name="frame_generation_hardware_entries">
+        <item>NPU · ANVIL (recommended)</item>
+        <item>GPU · Vulkan (no NPU required)</item>
+    </string-array>
+    <string-array name="frame_generation_hardware_values" translatable="false">
+        <item>npu</item>
+        <item>gpu</item>
+    </string-array>
 </resources>
