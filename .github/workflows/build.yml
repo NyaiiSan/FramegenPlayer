@@ -16,7 +16,20 @@ permissions:
   contents: read
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check signing configuration before the native build
+        env:
+          READY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [[ "$READY" != true ]]; then
+            echo "Missing Android signing secret. Check the four ANDROID_KEY* repository secrets." >&2
+            exit 1
+          fi
+
   elite:
+    needs: preflight
     name: ARM64 · ${{ inputs.target }}
     env:
       FRAMEGEN_GROUP: ${{ inputs.target }}
@@ -49,12 +62,61 @@ jobs:
         run: bash ci/lsfg.sh
       - name: Compile ANVIL-S INT8 for selected Snapdragon devices
         run: bash ci/prepare.sh
-      - name: Build mpv with ANVIL and verify signed debug APK
+      - name: Build and check unsigned release APK
+        env:
+          BUILD_UNSIGNED_RELEASE: "1"
         run: bash ci/build.sh
-      - name: Save APK and checksum
+      - name: Transfer unsigned APK to signing job
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ inputs.target }}-${{ github.run_id }}
+          overwrite: true
+          path: app/build/outputs/apk/default/release/app-default-arm64-v8a-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: elite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FRAMEGEN_GROUP: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check Android signing tools
+        run: |
+          source buildscripts/include/depinfo.sh
+          if [[ ! -x "$ANDROID_HOME/build-tools/$v_sdk_build_tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$v_sdk_build_tools"
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-${{ inputs.target }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Missing repository secret ANDROID_KEYSTORE_BASE64}"
+          bash ci/sign-release.sh "$RUNNER_TEMP/unsigned/app-default-arm64-v8a-release-unsigned.apk"
+      - name: Save verified APK, certificate fingerprint and checksum
         uses: actions/upload-artifact@v7
         with:
           name: FrameGen-${{ inputs.target }}-${{ github.run_number }}
-          path: build/out/
+          overwrite: true
+          path: |
+            build/out/FrameGen-${{ inputs.target }}-release.apk
+            build/out/SIGNING_CERT.txt
+            build/out/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

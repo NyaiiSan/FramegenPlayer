@@ -8,7 +8,7 @@
 
 1. 打开 **Actions → FrameGen Android → Run workflow**，选择分支和 `target`。
 2. 选择下表中的一组。每次运行生成一个包含该组两款芯片模型的安装包。
-3. 任务成功后，在运行页 **Artifacts** 下载对应的压缩包，解压得到 `FrameGen-Elite-debug.apk` 和 `SHA256SUMS`。
+3. 任务成功后，在运行页 **Artifacts** 下载 `FrameGen-<target>-<运行编号>` 压缩包。`unsigned-` 开头的中间产物仅在任务间传递，保留一天。解压最终压缩包得到固定密钥签名的 `FrameGen-<target>-release.apk`、`SHA256SUMS` 和记录签名证书指纹的 `SIGNING_CERT.txt`，例如 `elite` 对应 `FrameGen-elite-release.apk`。
 
 | target | 支持的 SoC | HTP | SDK |
 | --- | --- | --- | --- |
@@ -17,9 +17,13 @@
 
 按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备不开放主界面播放入口。
 
-工作流只读仓库，无需填写 NAS 凭证、签名密码或其他仓库 Secrets。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
+工作流只读仓库，不需要 NAS 凭证。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
 
-这是测试包。每个干净的 GitHub 托管运行器可能生成不同的调试签名。安装更新提示签名冲突时，卸载旧包会删除应用设置。正式发布前应设置稳定的签名密钥，并核对依赖和 Qualcomm SDK 的分发条件。
+请在仓库的 Actions Secrets 中设置 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEYSTORE_PASSWORD`。工作流先检查四项是否齐全。原生依赖和 Gradle 构建任务不接收签名密钥。签名任务在独立运行器中下载未签名 APK，临时解码密钥，调用 `apksigner` 签名并比对证书，结束时清理临时目录。
+
+建议将离线核对过的正式证书 SHA-256 写入仓库 Actions **变量** `ANDROID_SIGNING_CERT_SHA256`。设置后，更换密钥导致指纹变化会中止签名。留空时只核对本次 APK 与本次 keystore，无法发现整个 keystore 被替换。`SHA256SUMS` 记录 APK 文件校验值，每次构建可能不同。
+
+这把固定密钥只保证后续产物签名身份一致。以前由每次自动 debug key 签名的测试包无法直接升级到新的固定签名包，需要卸载旧包一次，这会删除应用设置。请离线备份 keystore 和密码。丢失签名密钥后将无法用同一身份更新已安装应用。正式分发前还应核对依赖和 Qualcomm SDK 的分发条件。
 
 ## 使用
 
@@ -85,6 +89,21 @@ bash ci/prepare.sh
 export QAIRT_SDK_ROOT="$PWD/.local/ci/qairt/2.42.0.251225"
 bash ci/build.sh
 ```
+
+本地不设置签名环境变量时，`ci/build.sh` 仍构建并输出调试测试包 `build/out/FrameGen-<target>-debug.apk`。要本地复现 Actions 的固定签名 release 构建，先把 keystore 解码为文件，再设置以下变量。
+
+```bash
+export FRAMEGEN_GROUP=elite
+export ANDROID_KEYSTORE=/secure/path/framegen-release.keystore
+export ANDROID_KEY_ALIAS=你的别名
+read -rsp 'Key password ' ANDROID_KEY_PASSWORD
+read -rsp 'Keystore password ' ANDROID_KEYSTORE_PASSWORD
+export ANDROID_KEY_PASSWORD ANDROID_KEYSTORE_PASSWORD
+bash ci/build.sh
+unset ANDROID_KEY_PASSWORD ANDROID_KEYSTORE_PASSWORD
+```
+
+脚本支持 JKS 与 PKCS12，自动生成 `build/out/FrameGen-<target>-release.apk`、`SHA256SUMS` 和 `SIGNING_CERT.txt`，并拒绝证书与 keystore 不一致的 APK。本地可用 `REQUIRE_RELEASE_SIGNING=1` 禁止退回 debug 包。CI 只构建 unsigned release 包并在独立任务中签名。
 
 切换到 `gen6` 时使用独立的干净检出目录并把 SDK 版本改为 `2.51.1.261002`。构建脚本会把 ANVIL 注册到 mpv v0.41.0，编译后校验 APK 签名、库文件、滤镜标记和各 SoC 模型。任何关键文件缺失都将使任务失败。
 
