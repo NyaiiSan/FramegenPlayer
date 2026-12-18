@@ -13,6 +13,7 @@ else
 	exit 255
 fi
 
+python3 ../../../ci/register_filter.py "$PWD" "$QAIRT_SDK_ROOT"
 unset CC CXX # meson wants these unset
 
 meson setup $build --cross-file "$prefix_dir"/crossfile.txt \

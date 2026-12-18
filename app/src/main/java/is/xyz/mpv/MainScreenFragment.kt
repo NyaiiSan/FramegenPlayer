@@ -1,172 +1,147 @@
 package `is`.xyz.mpv
 
-import `is`.xyz.mpv.preferences.PreferenceActivity
-import `is`.xyz.mpv.databinding.FragmentMainScreenBinding
 import android.content.Intent
-import android.media.MediaExtractor
-import android.net.Uri
 import android.os.Bundle
-import android.util.Log
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.view.View
-import androidx.activity.result.ActivityResultLauncher
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
-import java.io.File
-import java.io.FileOutputStream
+import `is`.xyz.mpv.databinding.FragmentMainScreenBinding
+import `is`.xyz.mpv.net.NetworkSource
+import `is`.xyz.mpv.net.SmbSource
+import `is`.xyz.mpv.net.WebDavSource
+import `is`.xyz.mpv.preferences.PreferenceActivity
+import java.util.concurrent.Executors
 
 class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
-    private lateinit var binding: FragmentMainScreenBinding
-
-    private lateinit var playerLauncher: ActivityResultLauncher<Intent>
-    private lateinit var documentPicker: ActivityResultLauncher<Array<String>>
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        playerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            Log.v(TAG, "returned from player ($it)")
-        }
-
-        documentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let { validateAndPlay(it) }
-        }
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var dialog: AlertDialog? = null
+    private var generation = 0
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) startActivity(Intent(requireContext(), MPVActivity::class.java)
+            .setAction(Intent.ACTION_VIEW).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        binding = FragmentMainScreenBinding.bind(view)
-
-        Utils.handleInsetsAsPadding(binding.root)
-
-        // Demo video cards
-        binding.cardOldTownCross.setOnClickListener { playDemoVideo("old_town_cross.mp4") }
-        binding.cardCrowdRun.setOnClickListener { playDemoVideo("crowd_run.mp4") }
-        binding.cardTractor.setOnClickListener { playDemoVideo("tractor.mp4") }
-        binding.cardRiverbed.setOnClickListener { playDemoVideo("riverbed.mp4") }
-
-        // Load custom video
-        binding.loadCustomBtn.setOnClickListener {
-            documentPicker.launch(arrayOf("video/*"))
-        }
-
-        // Settings
-        binding.settingsBtn.setOnClickListener {
-            startActivity(Intent(context, PreferenceActivity::class.java))
-        }
-
-        if (BuildConfig.DEBUG) {
-            binding.settingsBtn.setOnLongClickListener { showDebugMenu(); true }
-        }
+        val ui = FragmentMainScreenBinding.bind(view)
+        Utils.handleInsetsAsPadding(view)
+        val arch = Elite.available(requireContext())
+        ui.device.text = if (arch == null) "此安装包未包含本机的 NPU 型号，请检查构建选项"
+            else "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}"
+        ui.local.setOnClickListener { picker.launch(arrayOf("video/*")) }
+        ui.smb.setOnClickListener { connect(true) }
+        ui.webdav.setOnClickListener { connect(false) }
+        ui.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
+        listOf(ui.local, ui.smb, ui.webdav).forEach { it.isEnabled = arch != null }
     }
 
-    /**
-     * Copy a demo video from assets to internal storage (if needed) and launch the player.
-     */
-    private fun playDemoVideo(filename: String) {
+    private fun connect(smb: Boolean) {
         val ctx = requireContext()
-        val demoDir = File(ctx.filesDir, "anvil/demo")
-        demoDir.mkdirs()
-        val destFile = File(demoDir, filename)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        fun input(label: String, type: Int) = EditText(ctx).apply {
+            hint = label
+            inputType = type
+            isSingleLine = true
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            box.addView(this)
+        }
+        val address = input(if (smb) "smb://主机/共享名" else "https://主机/dav/", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI)
+        val user = input(if (smb) "用户名或 域\\用户名（可选）" else "用户名（可选）", android.text.InputType.TYPE_CLASS_TEXT)
+        val password = input("密码（仅本次连接）", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        dialog = AlertDialog.Builder(ctx)
+            .setTitle(if (smb) "连接 SMB 共享" else "连接 WebDAV 目录")
+            .setView(android.widget.ScrollView(ctx).apply { addView(box) })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("浏览") { _, _ ->
+                val url = address.text.toString().trim()
+                val login = user.text.toString().trim()
+                val secret = password.text.toString()
+                password.text.clear()
+                browse({
+                    if (smb) SmbSource(url.replace(" ", "%20"), login, secret)
+                    else WebDavSource(url, login, secret)
+                }, emptyList(), true)
+            }.show()
+    }
 
-        // Copy from assets if not already present
-        if (!destFile.exists() || destFile.length() == 0L) {
-            try {
-                ctx.assets.open("anvil/demo/$filename").use { input ->
-                    FileOutputStream(destFile).use { output ->
-                        input.copyTo(output)
+    private fun browse(connect: () -> NetworkSource, path: List<String>, directory: Boolean) {
+        val ctx = requireContext()
+        val app = ctx.applicationContext
+        val request = ++generation
+        dialog = AlertDialog.Builder(ctx).setMessage("正在读取网络存储…")
+            .setNegativeButton("取消") { _, _ -> generation++ }
+            .setOnCancelListener { generation++ }.show()
+        worker.execute {
+            var fd: ParcelFileDescriptor? = null
+            var entries = emptyList<NetworkSource.Entry>()
+            val failure = runCatching {
+                val source = connect()
+                try {
+                    if (directory) {
+                        entries = source.list(path).sortedWith(
+                            compareByDescending<NetworkSource.Entry> { it.directory }.thenBy { it.name.lowercase() })
+                    } else {
+                        fd = RemotePlayback.descriptor(app, source, source.open(path))
                     }
+                } finally {
+                    if (fd == null) source.close()
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to copy demo asset $filename", e)
-                return
-            }
-        }
-
-        playFile(destFile.absolutePath)
-    }
-
-    /**
-     * Validate that a user-picked video is H.264 1080p before launching.
-     */
-    private fun validateAndPlay(uri: Uri) {
-        val ctx = requireContext()
-        var codec = "unknown"
-        var width = 0
-        var height = 0
-
-        try {
-            val extractor = MediaExtractor()
-            extractor.setDataSource(ctx, uri, null)
-            for (i in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(i)
-                val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("video/")) {
-                    codec = mime
-                    if (format.containsKey(android.media.MediaFormat.KEY_WIDTH))
-                        width = format.getInteger(android.media.MediaFormat.KEY_WIDTH)
-                    if (format.containsKey(android.media.MediaFormat.KEY_HEIGHT))
-                        height = format.getInteger(android.media.MediaFormat.KEY_HEIGHT)
-                    break
+            }.exceptionOrNull()
+            main.post {
+                if (request != generation || view == null) {
+                    fd?.close()
+                    return@post
+                }
+                dialog?.dismiss()
+                dialog = null
+                if (failure != null) {
+                    val message = when {
+                        failure.message?.startsWith("WebDAV ") == true -> failure.message
+                        failure.message?.startsWith("使用账号") == true -> failure.message
+                        else -> "读取失败，请检查共享路径、账户、证书和网络"
+                    }
+                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+                } else if (fd != null) {
+                    RemotePlayback.launch(ctx, requireNotNull(fd))
+                } else {
+                    val names = entries.map { if (it.directory) "▸  ${it.name}" else it.name }
+                    val builder = AlertDialog.Builder(ctx).setTitle(path.lastOrNull() ?: "网络存储")
+                        .setNegativeButton("关闭", null)
+                    if (path.isNotEmpty()) builder.setNeutralButton("上一级") { _, _ ->
+                        browse(connect, path.dropLast(1), true)
+                    }
+                    if (names.isEmpty()) builder.setMessage("文件夹为空")
+                    else builder.setItems(names.toTypedArray()) { _, index ->
+                        val entry = entries[index]
+                        browse(connect, path + entry.name, entry.directory)
+                    }
+                    dialog = builder.show()
                 }
             }
-            extractor.release()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to probe video", e)
-        }
-
-        val isH264 = codec == "video/avc"
-        val is1080p = (width == 1920 && height == 1080) || (width == 1080 && height == 1920)
-
-        if (!isH264 || !is1080p) {
-            val codecDisplay = when (codec) {
-                "video/avc" -> "H.264"
-                "video/hevc" -> "H.265"
-                "video/x-vnd.on2.vp9" -> "VP9"
-                "video/av01" -> "AV1"
-                else -> codec
-            }
-            AlertDialog.Builder(ctx)
-                .setTitle(R.string.demo_invalid_title)
-                .setMessage(getString(R.string.demo_invalid_msg, codecDisplay, width, height))
-                .setPositiveButton(R.string.dialog_ok, null)
-                .show()
-            return
-        }
-
-        // Launch via ACTION_VIEW with the content URI
-        val intent = Intent(Intent.ACTION_VIEW, uri)
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        intent.setClass(ctx, MPVActivity::class.java)
-        playerLauncher.launch(intent)
-    }
-
-    private fun playFile(filepath: String) {
-        val intent = Intent()
-        intent.putExtra("filepath", filepath)
-        intent.setClass(requireContext(), MPVActivity::class.java)
-        playerLauncher.launch(intent)
-    }
-
-    private fun showDebugMenu() {
-        assert(BuildConfig.DEBUG)
-        val context = requireContext()
-        with(AlertDialog.Builder(context)) {
-            setItems(DEBUG_ACTIVITIES) { dialog, idx ->
-                dialog.dismiss()
-                val intent = Intent(Intent.ACTION_MAIN)
-                intent.setClassName(context, "${context.packageName}.${DEBUG_ACTIVITIES[idx]}")
-                startActivity(intent)
-            }
-            create().show()
         }
     }
 
-    companion object {
-        private const val TAG = "mpv"
+    override fun onDestroyView() {
+        generation++
+        dialog?.dismiss()
+        dialog = null
+        super.onDestroyView()
+    }
 
-        private val DEBUG_ACTIVITIES = arrayOf(
-            "IntentTestActivity",
-            "CodecInfoActivity"
-        )
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
     }
 }

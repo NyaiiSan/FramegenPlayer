@@ -76,6 +76,6 @@ fi
 [ ! -d libplacebo ] && git clone --recursive https://github.com/haasn/libplacebo
 
 # mpv
-[ ! -d mpv ] && git clone https://github.com/mpv-player/mpv
+[ ! -d mpv ] && git clone --depth=1 --branch v0.41.0 https://github.com/mpv-player/mpv
 
 cd ..

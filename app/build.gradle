@@ -1,29 +1,20 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
-ext.abiCodes = ["armeabi-v7a": 1, "arm64-v8a": 2, "x86":3, "x86_64":4]
+ext.abiCodes = ["arm64-v8a": 2]
 ext.universalBase = 8000
 
 android {
     namespace 'is.xyz.mpv'
     compileSdk 35
 
-    signingConfigs {
-        release {
-            storeFile file(System.getenv("ANVIL_KEYSTORE") ?: "${System.getProperty('user.home')}/anvil-release.keystore")
-            storePassword System.getenv("ANVIL_KEYSTORE_PASS") ?: ""
-            keyAlias "anvil"
-            keyPassword System.getenv("ANVIL_KEYSTORE_PASS") ?: ""
-        }
-    }
-
     defaultConfig {
-        applicationId "com.nihildigit.anvildemo"
-        minSdkVersion 28  // raised for Vulkan + QNN HTP
+        applicationId "dev.framegen.player"
+        minSdkVersion 31
         targetSdk 35
 
         versionCode 100
-        versionName "1.0.0-demo"
+        versionName "0.1.0"
 
         vectorDrawables.useSupportLibrary = true
     }
@@ -33,10 +24,11 @@ android {
         "default" {
             isDefault true
         }
-        api29 {
-            targetSdkVersion 29
-            versionNameSuffix "-oldapi"
-        }
+    }
+
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        resources.excludes += ['META-INF/DEPENDENCIES', 'META-INF/versions/9/OSGI-INF/MANIFEST.MF']
     }
 
     buildFeatures {
@@ -47,13 +39,7 @@ android {
     sourceSets {
         main {
             // Add QNN libs as additional jniLibs source
-            jniLibs.srcDirs += 'src/main/qnnLibs'
-        }
-    }
-
-    buildTypes {
-        release {
-            signingConfig signingConfigs.release
+            jniLibs.srcDirs = ['src/main/libs', 'src/main/qnnLibs']
         }
     }
 
@@ -61,12 +47,8 @@ android {
         abi {
             enable true
             reset()
-            // include only the ABIs that were actually built
-            project.ext.abiCodes.each { abi, _ ->
-                if (new File(project.projectDir, "src/main/jniLibs/${abi}").exists())
-                    include(abi)
-            }
-            universalApk true // build an APK with all ABIs too
+            include("arm64-v8a")
+            universalApk false
         }
     }
 
@@ -95,6 +77,10 @@ android.applicationVariants.all { variant ->
 }
 
 dependencies {
+    implementation 'com.hierynomus:smbj:0.14.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'androidx.recyclerview:recyclerview:1.4.0'

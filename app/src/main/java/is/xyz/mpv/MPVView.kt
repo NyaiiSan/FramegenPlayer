@@ -22,15 +22,14 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         // apply phone-optimized defaults
         MPVLib.setOptionString("profile", "fast")
 
-        // vo: always use gpu-next (Vulkan) for ANVIL compute shader integration
+        // vo: mpv renders via GLES. ANVIL uses Vulkan compute independently.
         setVo("gpu-next")
 
         // hwdec: force software decode for MV extraction via export_mvs
         val hwdec = "no"
         // Enable MV export from FFmpeg decoder
         MPVLib.setOptionString("vd-lavc-o", "flags2=+export_mvs")
-        // Enable ANVIL VFI filter
-        MPVLib.setOptionString("vf", "anvil")
+        // MPVActivity enables the filter after inspecting decoded video parameters.
 
         // vo: set display fps as reported by android
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

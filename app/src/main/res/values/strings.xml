@@ -3,8 +3,9 @@
      them to be changed based on the locale and options. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
-    <string name="mpv_activity">ANVIL VFI</string>
-    <string name="label_share_intent">Play with ANVIL VFI</string>
+    <string name="framegen_name" translatable="false">FrameGen</string>
+    <string name="mpv_activity">FrameGen</string>
+    <string name="label_share_intent">Play with FrameGen</string>
     <string name="title_activity_settings">Settings</string>
     <string name="dialog_ok">OK</string>
     <string name="dialog_cancel">Cancel</string>
@@ -202,7 +203,7 @@
     <string name="interpolation_video_sync">Video sync</string>
 
     <!-- ANVIL Demo Launcher -->
-    <string name="demo_title">ANVIL VFI Demo</string>
+    <string name="demo_title">FrameGen Demo</string>
     <string name="demo_subtitle">Real-time NPU Frame Interpolation</string>
     <string name="demo_load_custom">Load Custom Video</string>
     <string name="demo_info">Requires H.264 1080p \u2022 Filter active on P-frames with MVs</string>

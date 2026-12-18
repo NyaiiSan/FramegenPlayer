@@ -1,0 +1,55 @@
+name: FrameGen Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "elite = Snapdragon 8 Elite / Gen 5, gen6 = Gen 6 / Gen 6 Pro"
+        type: choice
+        options:
+          - elite
+          - gen6
+        default: elite
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  elite:
+    name: ARM64 · ${{ inputs.target }}
+    env:
+      FRAMEGEN_GROUP: ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake pkg-config libtool ninja-build gperf python3-venv nasm gettext
+          python3 -m venv "$RUNNER_TEMP/native"
+          "$RUNNER_TEMP/native/bin/pip" install 'meson==1.8.5' jinja2 markupsafe packaging
+          echo "$RUNNER_TEMP/native/bin" >> "$GITHUB_PATH"
+      - name: Test Android code before native build
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          python3 ci/test_build.py
+          ./gradlew --no-configuration-cache :app:testDefaultDebugUnitTest
+      - name: Compile ANVIL-S INT8 for selected Snapdragon devices
+        run: bash ci/prepare.sh
+      - name: Build mpv with ANVIL and verify signed debug APK
+        run: bash ci/build.sh
+      - name: Save APK and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrameGen-${{ inputs.target }}-${{ github.run_number }}
+          path: build/out/
+          if-no-files-found: error
+          retention-days: 7

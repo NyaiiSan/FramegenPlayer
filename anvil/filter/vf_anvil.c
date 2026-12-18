@@ -41,6 +41,7 @@
 #include <libavutil/frame.h>
 
 #include "common/common.h"
+#include "common/msg.h"
 #include "filters/filter.h"
 #include "filters/filter_internal.h"
 #include "filters/user_filters.h"
@@ -1500,7 +1501,7 @@ static void *phase4_thread_fn(void *arg)
 // Section 7: QNN loader (dlopen, from bench_e2e_pipeline.cpp pattern)
 // ====================================================================
 
-#define QNN_DEFAULT_DIR "/data/data/com.nihildigit.anvildemo/files/anvil"
+
 #define QNN_CTX_BIN     "context.serialized.bin"
 #define QNN_MAX_TENSORS 4
 
@@ -1553,7 +1554,7 @@ struct qnn_state {
 static const char *qnn_get_dir(void)
 {
     const char *env = getenv("QNN_DIR");
-    return (env && env[0]) ? env : QNN_DEFAULT_DIR;
+    return env;
 }
 
 static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
@@ -1561,6 +1562,9 @@ static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
     memset(q, 0, sizeof(*q));
 
     const char *dir = qnn_get_dir();
+    const char *htp = getenv("FRAMEGEN_HTP");
+    if (!dir || !*dir || !htp || (strcmp(htp, "V79") && strcmp(htp, "V81") && strcmp(htp, "V85")))
+        return -1;
     char path[512];
 
     // Set library search paths for HTP backend's internal dlopen calls
@@ -1580,7 +1584,8 @@ static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
     const char *preload[] = {
         "libcdsprpc.so",        // vendor DSP RPC (from /vendor/lib64/ via manifest)
         "libQnnHtpPrepare.so",  // from APK jniLibs
-        "libQnnHtpV75Stub.so",  // from APK jniLibs
+        !strcmp(htp, "V79") ? "libQnnHtpV79Stub.so" :
+        !strcmp(htp, "V81") ? "libQnnHtpV81Stub.so" : "libQnnHtpV85Stub.so",
         NULL
     };
     for (int i = 0; preload[i]; i++) {
@@ -1722,7 +1727,8 @@ static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
         meta_outputs= graphs[0].graphInfoV3.graphOutputs;
     }
 
-    if (!graph_name || q->n_in == 0 || q->n_out == 0) {
+    if (!graph_name || q->n_in != 1 || q->n_out != 1 || !meta_inputs || !meta_outputs ||
+        meta_inputs[0].v1.rank != 4 || meta_outputs[0].v1.rank != 4) {
         MP_WARN(f, "QNN: invalid graph metadata\n");
         free(binary);
         return -1;
@@ -1757,6 +1763,20 @@ static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
         MP_INFO(f, "QNN: output[%u] dims=[%s] dataType=0x%04x\n", i, dims_str,
                 (unsigned)meta_outputs[i].v1.dataType);
         q->out_elems += elem;
+    }
+
+    // The shaders pack exactly one NHWC image pair and a three-channel residual.
+    uint32_t expected_in[] = {1, H, W, 6};
+    uint32_t expected_out[] = {1, H, W, 3};
+    if (memcmp(meta_inputs[0].v1.dimensions, expected_in, sizeof(expected_in)) ||
+        memcmp(meta_outputs[0].v1.dimensions, expected_out, sizeof(expected_out)) ||
+        meta_inputs[0].v1.dataType != QNN_DATATYPE_UFIXED_POINT_8 ||
+        meta_outputs[0].v1.dataType != QNN_DATATYPE_UFIXED_POINT_8 ||
+        !(meta_inputs[0].v1.quantizeParams.scaleOffsetEncoding.scale > 0) ||
+        !(meta_outputs[0].v1.quantizeParams.scaleOffsetEncoding.scale > 0)) {
+        MP_WARN(f, "QNN: incompatible ANVIL tensors\n");
+        free(binary);
+        return -1;
     }
 
     // Detect INT8 quantization from tensor dataType
@@ -2314,8 +2334,15 @@ static struct mp_image *finish_interpolation(struct priv *p, struct mp_filter *f
     int qnn_ok = htp_wait(p);
     double t_p3 = get_time_ms() - t_phase;
 
-    if (!qnn_ok)
-        MP_WARN(f, "QNN: graphExecute failed (async), using blend only\n");
+    if (!qnn_ok) {
+        MP_WARN(f, "ANVIL: bypass, QNN graphExecute failed\n");
+        p->qnn.ready = 0;
+        p->pend[slot].active = 0;
+        struct mp_image *copy = p->pend[slot].out;
+        p->pend[slot].out = NULL;
+        copy->pts = (p->pend[slot].pts_prev + p->pend[slot].pts_curr) * 0.5;
+        return copy;
+    }
 
     // ---- Phase 4: dequant + residual + clamp + rgb2yuv ----
     // Use the buffer slot that HTP wrote to (pend[slot].buf_idx)
@@ -2841,13 +2868,24 @@ static void f_process(struct mp_filter *f)
     p->frame_count++;
     int W = mpi->w, H = mpi->h;
 
+    // Reject unsupported decoded frames before touching planes or allocating fixed-size buffers.
+    if (W != 1920 || H != 1080 || mpi->imgfmt != IMGFMT_420P ||
+        mpi->nominal_fps > 31 || (mpi->fields & MP_IMGFIELD_INTERLACED) ||
+        mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
+        mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
+        mpi->stride[0] < W || mpi->stride[1] < W / 2 || mpi->stride[2] < W / 2) {
+        mp_image_unrefp(&p->prev);
+        mp_pin_in_write(f->ppins[1], frame);
+        return;
+    }
+
     // Initialize QNN on first frame
     if (!p->qnn_checked) {
         p->qnn_checked = 1;
         if (qnn_init(&p->qnn, f, W, H) == 0) {
             MP_INFO(f, "ANVIL: QNN HTP ready at %s\n", qnn_get_dir());
         } else {
-            MP_INFO(f, "ANVIL: QNN not available, using MV blend fallback\n");
+            MP_WARN(f, "ANVIL: bypass, QNN not available\n");
         }
     }
 
@@ -2857,9 +2895,14 @@ static void f_process(struct mp_filter *f)
         if (vk_init(&p->vk, f, W, H) == 0) {
             MP_INFO(f, "ANVIL: Vulkan GPU compute ready (%dx%d)\n", W, H);
         } else {
-            MP_INFO(f, "ANVIL: Vulkan not available, using CPU fallback\n");
+            MP_WARN(f, "ANVIL: bypass, Vulkan not available\n");
             vk_cleanup(&p->vk);
         }
+    }
+
+    if (!p->qnn.ready || !p->vk.ready) {
+        mp_pin_in_write(f->ppins[1], frame);
+        return;
     }
 
     // Start HTP async thread on first frame (after QNN init)
@@ -2898,7 +2941,10 @@ static void f_process(struct mp_filter *f)
     }
 
     // First frame (I-frame, no MVs) or no prev: just pass through
-    if (!p->prev || n_mvs == 0) {
+    // Future-reference B frames and discontinuities cannot use the previous-frame flow.
+    if (!p->prev || n_mvs == 0 || mpi->pict_type == 3 || p->prev->pict_type == 3 ||
+        mpi->pts == MP_NOPTS_VALUE || p->prev->pts == MP_NOPTS_VALUE ||
+        mpi->pts <= p->prev->pts || mpi->pts - p->prev->pts > 0.1) {
         // Drain any in-flight HTP work (e.g., scene change after overlap started)
         for (int s = 0; s < 2; s++) {
             if (p->pend[s].active) {

@@ -252,6 +252,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         // Do these here and not in MainActivity because mpv can be launched from a file browser
         Utils.copyAssets(this)
+        anvilInstalled = Elite.install(this)
+        MPVLib.addLogObserver(anvilLog)
         BackgroundPlaybackService.createNotificationChannel(this)
 
         binding = PlayerBinding.inflate(layoutInflater)
@@ -262,6 +264,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         // Initialize listeners for the player view
         initListeners()
+        binding.toggleVfiBtn.isEnabled = false
 
         gestures = TouchGestures(this)
 
@@ -353,7 +356,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         stopServiceRunnable.run()
 
         player.removeObserver(this)
+        MPVLib.removeLogObserver(anvilLog)
         player.destroy()
+        remoteFiles.forEach { runCatching { it.close() } }
+        remoteFiles.clear()
         super.onDestroy()
     }
 
@@ -529,6 +535,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         readSettings()
 
         activityIsForeground = true
+        if (playbackHasStarted) updateVfi()
         // stop background service with a delay
         stopServiceHandler.removeCallbacks(stopServiceRunnable)
         stopServiceHandler.postDelayed(stopServiceRunnable, 1000L)
@@ -539,7 +546,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun savePosition() {
-        if (!shouldSavePosition)
+        if (!shouldSavePosition || MPVLib.getPropertyString("path")?.startsWith("fd://") == true)
             return
         if (MPVLib.getPropertyBoolean("eof-reached") ?: true) {
             Log.d(TAG, "player indicates EOF, not saving watch-later config")
@@ -1029,6 +1036,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             else null
         }
 
+        if (intent.action == RemotePlayback.ACTION) {
+            val descriptor = RemotePlayback.take(intent) ?: return null
+            remoteFiles.add(descriptor)
+            return "fd://${descriptor.fd}"
+        }
         return when (intent.action) {
             Intent.ACTION_VIEW -> {
                 // Normal file open or URL view
@@ -1284,18 +1296,47 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         player.cycleSpeed()
     }
 
-    private var vfiEnabled = true
-    private fun toggleVfi() {
-        vfiEnabled = !vfiEnabled
-        if (vfiEnabled) {
-            MPVLib.setPropertyString("vf", "anvil")
-            binding.toggleVfiBtn.text = "VFI"
-            binding.toggleVfiBtn.setTextColor(0xFF4CAF50.toInt()) // green
-        } else {
-            MPVLib.setPropertyString("vf", "")
-            binding.toggleVfiBtn.text = "VFI"
-            binding.toggleVfiBtn.setTextColor(0xFF888888.toInt()) // gray
+    private val remoteFiles = mutableListOf<android.os.ParcelFileDescriptor>()
+    private var anvilInstalled = false
+    private var anvilFailed = false
+    private var vfiWanted = true
+    private var vfiEnabled = false
+    private val anvilLog = object : MPVLib.LogObserver {
+        override fun logMessage(prefix: String, level: Int, text: String) {
+            if (text.contains("ANVIL: bypass")) eventUiHandler.post {
+                if (!isDestroyed && vfiEnabled) {
+                    anvilFailed = true
+                    updateVfi()
+                    showToast("补帧不可用，已恢复原帧率")
+                }
+            }
         }
+    }
+
+    private fun updateVfi() {
+        val eligible = anvilInstalled && !anvilFailed &&
+            MPVLib.getPropertyString("video-format") == "h264" &&
+            MPVLib.getPropertyInt("video-params/w") == 1920 &&
+            MPVLib.getPropertyInt("video-params/h") == 1080 &&
+            MPVLib.getPropertyString("video-params/pixelformat") == "yuv420p" &&
+            MPVLib.getPropertyString("video-params/gamma") !in setOf("pq", "hlg") &&
+            (MPVLib.getPropertyDouble("container-fps") ?: 0.0) <= 31.0
+        binding.toggleVfiBtn.isEnabled = eligible
+        setVfi(eligible && vfiWanted)
+    }
+
+    private fun setVfi(enabled: Boolean) {
+        if (enabled != vfiEnabled) {
+            vfiEnabled = enabled
+            MPVLib.command(if (enabled) arrayOf("vf", "add", "@framegen:anvil")
+                           else arrayOf("vf", "remove", "@framegen"))
+        }
+        binding.toggleVfiBtn.setTextColor(if (enabled) 0xFF7CDFBB.toInt() else 0xFF888888.toInt())
+    }
+
+    private fun toggleVfi() {
+        vfiWanted = !vfiWanted
+        updateVfi()
     }
 
     private fun pickSpeed() {
@@ -1906,7 +1947,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private fun eventUi(eventId: Int) {
         if (!activityIsForeground) return
-        // empty
+        when (eventId) {
+            MpvEvent.MPV_EVENT_START_FILE -> {
+                anvilFailed = false
+                setVfi(false)
+            }
+            MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED -> updateVfi()
+        }
     }
 
     override fun eventProperty(property: String) {
