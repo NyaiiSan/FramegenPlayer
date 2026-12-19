@@ -1,17 +1,21 @@
 <is.xyz.mpv.SwipeDeleteRow xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:layout_marginBottom="8dp">
-    <Button android:id="@+id/confirmDelete" android:layout_gravity="left"
-        android:layout_width="104dp" android:layout_height="match_parent"
-        android:paddingHorizontal="8dp" android:visibility="invisible"
-        android:backgroundTint="?attr/colorError" android:textColor="?attr/colorOnError"
-        android:text="确认删除"/>
+    android:layout_marginBottom="@dimen/home_row_gap">
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/confirmDelete" style="@style/Widget.Material3.Button.IconButton.Filled"
+        android:layout_width="56dp" android:layout_height="match_parent"
+        android:layout_gravity="left" android:layout_marginRight="@dimen/home_row_gap"
+        android:insetTop="0dp" android:insetBottom="0dp" android:insetLeft="0dp" android:insetRight="0dp"
+        android:padding="0dp" android:visibility="invisible" android:contentDescription="确认删除"
+        android:tooltipText="确认删除" app:cornerRadius="@dimen/home_corner"
+        app:backgroundTint="?attr/colorErrorContainer" app:iconTint="?attr/colorOnErrorContainer"
+        app:icon="@drawable/fg_delete" app:iconGravity="textStart" app:iconSize="24dp" app:iconPadding="0dp"/>
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/contentCard"
         style="@style/Widget.Material3.CardView.Filled"
         android:layout_width="match_parent" android:layout_height="wrap_content"
-        app:cardCornerRadius="18dp"
+        app:cardCornerRadius="@dimen/home_corner"
         android:clickable="true" android:focusable="true">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="center_vertical" android:paddingHorizontal="12dp" android:paddingVertical="10dp">

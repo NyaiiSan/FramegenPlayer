@@ -1,0 +1,36 @@
+<resources>
+    <dimen name="home_corner">16dp</dimen>
+    <dimen name="home_row_gap">8dp</dimen>
+
+    <style name="HomeAction" parent="Widget.Material3.Button">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">56dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="cornerRadius">@dimen/home_corner</item>
+        <item name="iconGravity">textStart</item>
+        <item name="iconSize">22dp</item>
+    </style>
+
+    <style name="HomeNetworkAction" parent="HomeAction">
+        <item name="materialThemeOverlay">@style/ThemeOverlay.Material3.Button.TonalButton</item>
+    </style>
+
+    <style name="HomeShape" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/home_corner</item>
+    </style>
+
+    <style name="HomeRate" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:paddingHorizontal">0dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="cornerRadius">@dimen/home_corner</item>
+    </style>
+</resources>

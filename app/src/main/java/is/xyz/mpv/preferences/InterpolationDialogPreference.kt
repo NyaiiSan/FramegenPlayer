@@ -54,7 +54,7 @@ class InterpolationDialogPreference(
 
     private fun setupViews() {
         sw = binding.switch1
-        sp = binding.videoSync as MaterialAutoCompleteTextView
+        sp = binding.videoSync
 
         // populate switch
         sw.isChecked = sharedPreferences?.getBoolean("${key}_interpolation", false) ?: false

@@ -45,7 +45,7 @@ class ScalerDialogPreference(
     }
 
     private fun setupViews() {
-        s = binding.scaler as MaterialAutoCompleteTextView
+        s = binding.scaler
         e1 = binding.param1
         e2 = binding.param2
 

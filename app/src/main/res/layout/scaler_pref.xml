@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
+    android:layout_height="wrap_content"
     android:orientation="vertical"
     android:paddingHorizontal="24dp"
-    android:paddingTop="8dp">
+    android:paddingTop="12dp"
+    android:paddingBottom="4dp">
 
     <com.google.android.material.textfield.TextInputLayout
-        style="?textInputOutlinedExposedDropdownMenuStyle"
+        style="@style/SettingsDropdown"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <AutoCompleteTextView
+        <com.google.android.material.textfield.MaterialAutoCompleteTextView
             android:id="@+id/scaler"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -20,13 +21,13 @@
 
     </com.google.android.material.textfield.TextInputLayout>
 
-
     <com.google.android.material.textfield.TextInputLayout
-        style="?textInputOutlinedStyle"
+        style="@style/SettingsInput"
+        android:layout_marginTop="12dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <EditText
+        <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/param1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -37,11 +38,12 @@
     </com.google.android.material.textfield.TextInputLayout>
 
     <com.google.android.material.textfield.TextInputLayout
-        style="?textInputOutlinedStyle"
+        style="@style/SettingsInput"
+        android:layout_marginTop="12dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <EditText
+        <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/param2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

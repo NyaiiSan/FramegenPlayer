@@ -1,4 +1,4 @@
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<is.xyz.mpv.HomeScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="?attr/colorSurface" android:fillViewport="true">
@@ -33,19 +33,16 @@
                 </LinearLayout>
                 <com.google.android.material.button.MaterialButtonToggleGroup android:id="@+id/rates"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
+                    app:shapeAppearance="@style/HomeShape" app:innerCornerSize="0dp"
                     app:selectionRequired="true" app:singleSelection="true">
-                    <Button android:id="@+id/rate1" style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-                        android:paddingHorizontal="0dp" android:text="关闭"/>
-                    <Button android:id="@+id/rate2" style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-                        android:paddingHorizontal="0dp" android:text="2×"/>
-                    <Button android:id="@+id/rate3" style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-                        android:paddingHorizontal="0dp" android:text="3×"/>
-                    <Button android:id="@+id/rate4" style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-                        android:paddingHorizontal="0dp" android:text="4×"/>
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/rate1" style="@style/HomeRate" android:text="关闭"/>
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/rate2" style="@style/HomeRate" android:text="2×"/>
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/rate3" style="@style/HomeRate" android:text="3×"/>
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/rate4" style="@style/HomeRate" android:text="4×"/>
                 </com.google.android.material.button.MaterialButtonToggleGroup>
                 <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:layout_marginTop="8dp" android:textAppearance="?attr/textAppearanceBodySmall"
@@ -54,21 +51,17 @@
         </com.google.android.material.card.MaterialCardView>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="16dp">
-            <Button android:id="@+id/local" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="60dp" android:layout_marginEnd="6dp" android:text="本地视频"
-                android:paddingHorizontal="8dp" app:icon="@drawable/round_play_arrow_24" app:iconGravity="textStart"/>
-            <Button android:id="@+id/folder" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="60dp" android:layout_marginStart="6dp" android:text="播放目录"
-                android:paddingHorizontal="8dp" app:icon="@drawable/ic_folder_white_48dp"
-                app:iconSize="22dp" app:iconGravity="textStart"/>
+            <com.google.android.material.button.MaterialButton android:id="@+id/local" style="@style/HomeAction"
+                android:layout_marginEnd="6dp" android:text="本地视频" app:icon="@drawable/round_play_arrow_24"/>
+            <com.google.android.material.button.MaterialButton android:id="@+id/folder" style="@style/HomeAction"
+                android:layout_marginStart="6dp" android:text="播放目录" app:icon="@drawable/ic_folder_white_48dp"/>
         </LinearLayout>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
-            <Button android:id="@+id/smb" style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp" android:layout_weight="1" android:layout_marginEnd="6dp"
-                android:layout_height="56dp" android:text="SMB 共享"/>
-            <Button android:id="@+id/webdav" style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="6dp"
-                android:layout_height="56dp" android:text="WebDAV"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp">
+            <com.google.android.material.button.MaterialButton android:id="@+id/smb" style="@style/HomeNetworkAction"
+                android:layout_marginEnd="6dp" android:text="SMB 共享"/>
+            <com.google.android.material.button.MaterialButton android:id="@+id/webdav" style="@style/HomeNetworkAction"
+                android:layout_marginStart="6dp" android:text="WebDAV"/>
         </LinearLayout>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="24dp" android:layout_marginBottom="12dp"
@@ -89,4 +82,4 @@
             android:textAppearance="?attr/textAppearanceBodyMedium" android:textColor="?attr/colorOnSurfaceVariant"
             android:text="连接 SMB 或 WebDAV 时勾选「加入收藏夹」，下次点一下就能打开。"/>
     </LinearLayout>
-</ScrollView>
+</is.xyz.mpv.HomeScrollView>

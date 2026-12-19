@@ -21,6 +21,7 @@ import `is`.xyz.mpv.R
 
 class PreferenceActivity : AppCompatActivity(),
     PreferenceFragmentCompat.OnPreferenceStartFragmentCallback,
+    PreferenceFragmentCompat.OnPreferenceDisplayDialogCallback,
     SharedPreferences.OnSharedPreferenceChangeListener, FragmentManager.OnBackStackChangedListener {
     private lateinit var preferences: SharedPreferences
 
@@ -87,6 +88,9 @@ class PreferenceActivity : AppCompatActivity(),
         }
         return super.onOptionsItemSelected(item)
     }
+
+    override fun onPreferenceDisplayDialog(caller: PreferenceFragmentCompat, pref: Preference) =
+        SettingsDialog.display(caller, pref)
 
     override fun onPreferenceStartFragment(
         caller: PreferenceFragmentCompat, pref: Preference
