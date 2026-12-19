@@ -13,25 +13,29 @@ internal object FavoriteCodec {
 
     fun encode(share: Share, key: SecretKey): ByteArray {
         val buffer = ByteArrayOutputStream()
-        DataOutputStream(buffer).use { out ->
-            out.writeByte(VERSION)
-            out.writeBoolean(share.smb)
-            for (s in listOf(share.url, share.user, share.password, share.name)) out.writeUTF(s)
-            out.writeInt(share.path.size)
-            share.path.forEach(out::writeUTF)
-            out.writeBoolean(share.allowLanHttp)
-        }
+        DataOutputStream(buffer).use { writeTo(it, share) }
         return SealedBytes.encrypt(buffer.toByteArray(), share.id, key)
+    }
+
+    fun writeTo(out: DataOutputStream, share: Share) {
+        out.writeByte(VERSION)
+        out.writeBoolean(share.smb)
+        for (s in listOf(share.url, share.user, share.password, share.name)) out.writeUTF(s)
+        out.writeInt(share.path.size)
+        share.path.forEach(out::writeUTF)
+        out.writeBoolean(share.allowLanHttp)
     }
 
     fun decode(bytes: ByteArray, id: String, key: SecretKey): Share {
         val plain = SealedBytes.decrypt(bytes, id, key)
-        return DataInputStream(ByteArrayInputStream(plain)).use { input ->
-            val version = input.readUnsignedByte()
-            check(version in 1..VERSION)
-            Share(input.readBoolean(), input.readUTF(), input.readUTF(), input.readUTF(),
-                input.readUTF(), id, List(input.readInt()) { input.readUTF() }, version >= 2 && input.readBoolean())
-        }
+        return DataInputStream(ByteArrayInputStream(plain)).use { readFrom(it, id) }
+    }
+
+    fun readFrom(input: DataInputStream, id: String): Share {
+        val version = input.readUnsignedByte()
+        check(version in 1..VERSION)
+        return Share(input.readBoolean(), input.readUTF(), input.readUTF(), input.readUTF(),
+            input.readUTF(), id, List(input.readInt().also { require(it in 0..4096 && it <= input.available() / 2) }) { input.readUTF() }, version >= 2 && input.readBoolean())
     }
 }
 

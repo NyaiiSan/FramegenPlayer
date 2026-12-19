@@ -16,6 +16,7 @@
 
     <application
         android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:usesCleartextTraffic="true"
         android:resizeableActivity="true"
         android:requestLegacyExternalStorage="true"

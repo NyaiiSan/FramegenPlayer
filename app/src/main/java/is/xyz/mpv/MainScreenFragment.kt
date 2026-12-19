@@ -6,20 +6,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.text.InputType
 import android.view.View
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
-import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import `is`.xyz.mpv.databinding.FavoriteRowBinding
 import `is`.xyz.mpv.databinding.FragmentMainScreenBinding
 import `is`.xyz.mpv.net.Favorites
@@ -41,11 +35,33 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             .setAction(Intent.ACTION_VIEW).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
+    private var reselecting: DirectoryRecord? = null
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val previous = reselecting?.takeIf { it.origin.address == uri?.toString() }
+        reselecting = null
         if (uri != null) {
             val app = requireContext().applicationContext
-            scanDirectory { check -> DirectoryQueue.local(app, uri, check) }
+            scanDirectory(previous = previous?.let { it.videos[it.index] }) { check ->
+                DirectoryQueue.local(app, uri, check)
+            }
         }
+    }
+
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        if (it != null) backupDialog(it, false)
+    }
+    private val importPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) backupDialog(it, true)
+    }
+
+    private fun backupDialog(uri: Uri, restore: Boolean) {
+        val owner = requireView()
+        dialog = BackupDialog(requireContext(), worker, store) {
+            if (view === owner) {
+                refreshHistory()
+                refreshFavorites()
+            }
+        }.show(uri, restore)
     }
 
     private val dllPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -72,6 +88,14 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         screen.folder.setOnClickListener { folderPicker.launch(null) }
         screen.smb.setOnClickListener { connect(true) }
         screen.webdav.setOnClickListener { connect(false) }
+        screen.backup.setOnClickListener {
+            dialog = MaterialAlertDialogBuilder(requireContext()).setTitle("收藏与播放历史")
+                .setMessage("覆盖安装通常保留数据。卸载或清空数据前，请将收藏和历史播放目录导出到应用外，重装后再恢复。备份不含视频。")
+                .setNegativeButton("取消", null)
+                .setNeutralButton("恢复备份") { _, _ -> importPicker.launch(arrayOf("*/*")) }
+                .setPositiveButton("导出备份") { _, _ -> exportPicker.launch("FrameGen.fgbackup") }
+                .show()
+        }
         screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
         screen.engine.setOnClickListener { selectEngine() }
         screen.rates.addOnButtonCheckedListener { group, id, checked ->
@@ -192,15 +216,15 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             row.address.maxLines = 2
             row.address.ellipsize = android.text.TextUtils.TruncateAt.END
             if (record != null && screen.local.isEnabled) {
-                row.root.setOnClickListener { openHistory(record) }
+                row.contentCard.setOnClickListener { openHistory(record) }
             }
+            val clear = { DirectoryHistory.clear(app) { if (view === owner) refreshHistory() } }
+            row.confirmDelete.setOnClickListener { clear() }
             row.manage.setOnClickListener {
                 val menu = MaterialAlertDialogBuilder(requireContext()).setTitle("历史播放目录")
                     .setMessage("清除记录会移除上次的播放列表，保留视频文件和网络收藏。")
                     .setNegativeButton("取消", null)
-                    .setNeutralButton("清除记录") { _, _ ->
-                        DirectoryHistory.clear(app) { if (view === owner) refreshHistory() }
-                    }
+                    .setNeutralButton("清除记录") { _, _ -> clear() }
                 if (record != null && screen.local.isEnabled)
                     menu.setPositiveButton("重新扫描") { _, _ -> openHistory(record, true) }
                 dialog = menu.show()
@@ -231,19 +255,30 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         }
     }
 
-    private fun playHistory(record: DirectoryRecord, rescan: Boolean, share: Share?, save: Boolean = false) {
+    private fun playHistory(
+        record: DirectoryRecord, rescan: Boolean, share: Share?, save: Boolean = false,
+        form: ConnectionForm? = null
+    ) {
         val app = requireContext().applicationContext
         val origin = record.origin
         scanDirectory(restoring = !rescan, previous = record.videos[record.index],
-            saveAfterOpen = if (save) share else null,
+            saveAfterOpen = if (save) share else null, form = form,
             onFailure = {
                 val local = origin.type == DirectoryType.LOCAL
                 val message = if (local) "目录权限已失效或视频已移动，请重新选择目录。"
                     else "无法打开上次的视频，请检查网络、登录信息或重新扫描目录。"
                 val menu = MaterialAlertDialogBuilder(requireContext()).setTitle("无法恢复播放列表")
                     .setMessage(message).setNegativeButton("关闭", null)
-                if (local) menu.setPositiveButton("重新选择") { _, _ -> folderPicker.launch(Uri.parse(origin.address)) }
-                else if (!rescan) menu.setPositiveButton("重新扫描") { _, _ -> openHistory(record, true) }
+                if (local) menu.setPositiveButton("重新选择") { _, _ ->
+                    reselecting = record
+                    folderPicker.launch(Uri.parse(origin.address))
+                }
+                else {
+                    menu.setPositiveButton("重新登录") { _, _ ->
+                        connect(origin.type == DirectoryType.SMB, share?.takeIf(origin::matches), record, rescan)
+                    }
+                    if (!rescan) menu.setNeutralButton("重新扫描") { _, _ -> openHistory(record, true) }
+                }
                 dialog = menu.show()
             }) { check ->
             when {
@@ -277,11 +312,19 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     row.title.text = display?.first ?: "收藏已失效"
                     row.address.text = display?.second ?: "无法解密，请移除后重新添加"
                     if (display != null && screen.local.isEnabled)
-                        row.root.setOnClickListener { loadFavorite(id, false) }
+                        row.contentCard.setOnClickListener { loadFavorite(id, false) }
+                    row.confirmDelete.setOnClickListener { removeFavorite(id) }
                     row.manage.setOnClickListener { loadFavorite(id, true) }
                     screen.favorites.addView(row.root)
                 }
             }
+        }
+    }
+
+    private fun removeFavorite(id: String) {
+        worker.execute {
+            store.delete(id)
+            main.post { if (view != null) refreshFavorites() }
         }
     }
 
@@ -291,7 +334,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             val share = runCatching { store.read(id) }.getOrNull()
             main.post {
                 if (request != generation || view == null || dialog?.isShowing == true) return@post
-                if (edit || share == null) manage(id, share) else browse(share, share.path)
+                if (edit || share == null) manage(id, share) else browse(share, share.path, favorite = true)
             }
         }
     }
@@ -301,99 +344,40 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         val menu = MaterialAlertDialogBuilder(ctx).setTitle(share?.title ?: "收藏已失效")
             .setMessage("移除收藏会同时删除保存的连接凭据。")
             .setNegativeButton("取消", null)
-            .setNeutralButton("移除收藏") { _, _ ->
-                worker.execute {
-                    store.delete(id)
-                    main.post { if (view != null) refreshFavorites() }
-                }
-            }
+            .setNeutralButton("移除收藏") { _, _ -> removeFavorite(id) }
         if (share != null && ui.local.isEnabled)
             menu.setPositiveButton("编辑") { _, _ -> connect(share.smb, share) }
         dialog = menu.show()
     }
 
-    private fun connect(smb: Boolean, old: Share? = null, history: DirectoryRecord? = null, rescan: Boolean = false) {
-        val ctx = requireContext()
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, 0, pad, 0)
-        }
-        fun input(label: String, value: String = "", variation: Int = 0): TextInputEditText {
-            val field = TextInputLayout(ctx).apply {
-                hint = label
-                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-                setPadding(0, pad / 2, 0, 0)
-            }
-            val edit = TextInputEditText(field.context).apply {
-                isSingleLine = true
-                inputType = InputType.TYPE_CLASS_TEXT or variation
-                isSaveEnabled = false
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-                setText(value)
-            }
-            field.addView(edit)
-            box.addView(field)
-            return edit
-        }
-        val address = input(if (smb) "smb://主机/共享名" else "WebDAV 地址（HTTPS 或局域网 HTTP）",
-            history?.origin?.address ?: old?.url.orEmpty(), InputType.TYPE_TEXT_VARIATION_URI)
-        address.isEnabled = history == null
-        val user = input(if (smb) "用户名或 域\\用户名（可选）" else "用户名（可选）", old?.user.orEmpty())
-        val password = input(if (old == null) "密码" else "密码（地址和账户不变时留空沿用）",
-            variation = InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val save = MaterialCheckBox(ctx).apply {
-            text = "加入收藏夹，在本机加密保存路径和凭据"
-            isChecked = old != null
-            isEnabled = old == null
-            box.addView(this)
-        }
-        val label = input("收藏名称（可选）", old?.name.orEmpty())
-        val labelField = box.getChildAt(box.childCount - 1)
-        labelField.isVisible = save.isChecked
-        save.setOnCheckedChangeListener { _, checked -> labelField.isVisible = checked }
-        dialog = MaterialAlertDialogBuilder(ctx)
-            .setTitle(if (history != null) "登录后恢复播放列表" else if (smb) "连接 SMB 共享" else "连接 WebDAV 目录")
-            .setView(ScrollView(ctx).apply { addView(box) })
-            .setNegativeButton("取消", null)
-            .setPositiveButton(if (history != null) "继续播放" else if (old == null) "浏览" else "验证并保存") { _, _ ->
-                val url = address.text.toString().trim()
-                val login = user.text.toString().trim()
-                val secret = password.text.toString().ifEmpty {
-                    if (old != null && old.url == url && old.user == login) old.password else ""
-                }
-                password.text?.clear()
-                val plain = !smb && url.startsWith("http:", ignoreCase = true) &&
-                    (login.isNotEmpty() || secret.isNotEmpty())
-                fun start() {
-                    val share = Share(smb, url, login, secret, label.text.toString().trim(),
-                        old?.id ?: java.util.UUID.randomUUID().toString(),
-                        history?.origin?.path ?: if (old != null && old.url == url) old.path else emptyList(), plain)
-                    if (history != null) {
-                        val updated = history.copy(origin = DirectoryOrigin.network(share, share.path))
-                        playHistory(updated, rescan, share, save.isChecked)
-                    } else browse(share, share.path, save = save.isChecked)
-                }
-                if (!plain) start() else {
-                    dialog = MaterialAlertDialogBuilder(ctx).setTitle("允许局域网 HTTP 认证？")
-                        .setMessage("账号、密码和视频将以明文传输，局域网内可能被窃听或篡改。仅在可信网络连接自己的设备。收藏后将记住此选择。")
-                        .setNegativeButton("取消", null).setPositiveButton("允许连接") { _, _ -> start() }.show()
-                }
-            }.show()
+    private fun connect(
+        smb: Boolean, old: Share? = null, history: DirectoryRecord? = null,
+        rescan: Boolean = false, error: String? = null
+    ) {
+        dialog = ConnectionForm(requireContext(), smb, old, history, { generation++ }) { share, save, form ->
+            if (history != null) {
+                val updated = history.copy(origin = DirectoryOrigin.network(share, history.origin.path))
+                playHistory(updated, rescan, share, save, form)
+            } else browse(share, share.path, save = save, form = form)
+        }.show(error)
+    }
+
+    private fun progress(title: String, message: String) {
+        dialog = MaterialAlertDialogBuilder(requireContext()).setTitle(title).setMessage(message)
+            .setNegativeButton("取消") { _, _ -> generation++ }
+            .setOnCancelListener { generation++ }.show()
     }
 
     private fun scanDirectory(
         restoring: Boolean = false, previous: VideoRef? = null,
-        saveAfterOpen: Share? = null, onFailure: (() -> Unit)? = null,
+        saveAfterOpen: Share? = null, form: ConnectionForm? = null, onFailure: (() -> Unit)? = null,
         scan: (() -> Unit) -> DirectoryQueue.Scan
     ) {
         val ctx = requireContext()
         val app = ctx.applicationContext
         val request = ++generation
-        dialog = MaterialAlertDialogBuilder(ctx).setTitle(if (restoring) "恢复播放列表" else "扫描视频")
-            .setMessage(if (restoring) "正在打开上次的视频…" else "正在读取当前目录和子目录…")
-            .setNegativeButton("取消") { _, _ -> generation++ }
-            .setOnCancelListener { generation++ }.show()
+        if (form == null) progress(if (restoring) "恢复播放列表" else "扫描视频",
+            if (restoring) "正在打开上次的视频…" else "正在读取当前目录和子目录…")
         worker.execute {
             val check = {
                 if (request != generation || Thread.currentThread().isInterrupted)
@@ -410,9 +394,14 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     result?.first?.let(DirectoryQueue::discard)
                     return@post
                 }
+                val token = result?.first
+                if (form != null && token == null) {
+                    form.failed(if (result != null && result.third == 0) "目录中没有视频"
+                        else "无法打开视频，请检查用户名、密码、网络和目录权限")
+                    return@post
+                }
                 dialog?.dismiss()
                 dialog = null
-                val token = result?.first
                 when {
                     onFailure != null && (result == null || token == null && result.third > 0) -> onFailure()
                     result == null -> toast("扫描失败，请检查目录权限和网络")
@@ -429,13 +418,14 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         }
     }
 
-    private fun browse(share: Share, path: List<String>, directory: Boolean = true, save: Boolean = false) {
+    private fun browse(
+        share: Share, path: List<String>, directory: Boolean = true, save: Boolean = false,
+        form: ConnectionForm? = null, favorite: Boolean = false
+    ) {
         val ctx = requireContext()
         val app = ctx.applicationContext
         val request = ++generation
-        dialog = MaterialAlertDialogBuilder(ctx).setMessage("正在读取网络存储…")
-            .setNegativeButton("取消") { _, _ -> generation++ }
-            .setOnCancelListener { generation++ }.show()
+        if (form == null) progress("网络存储", "正在读取网络存储…")
         worker.execute {
             var fd: ParcelFileDescriptor? = null
             var entries = emptyList<NetworkSource.Entry>()
@@ -457,16 +447,29 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     fd?.close()
                     return@post
                 }
+                if (failure != null) {
+                    val detail = failure.message.orEmpty()
+                    val message = when {
+                        "HTTP 401" in detail || "HTTP 403" in detail || "STATUS_LOGON_FAILURE" in detail ||
+                            "STATUS_ACCESS_DENIED" in detail -> "登录失败，请检查用户名、密码和目录访问权限"
+                        failure is javax.net.ssl.SSLHandshakeException ||
+                            failure is javax.net.ssl.SSLPeerUnverifiedException ->
+                            "HTTPS 验证失败，请检查服务器证书。局域网 HTTP 服务请明确填写 http://"
+                        detail.startsWith("WebDAV ") || detail.startsWith("使用账号") -> detail
+                        else -> "读取失败，请检查主机、端口、共享路径、账号密码和网络"
+                    }
+                    if (form != null) {
+                        form.failed(message, failure)
+                        return@post
+                    }
+                    dialog?.dismiss()
+                    dialog = null
+                    if (favorite) connect(share.smb, share, error = message) else toast(message)
+                    return@post
+                }
                 dialog?.dismiss()
                 dialog = null
-                if (failure != null) {
-                    val message = when {
-                        failure.message?.startsWith("WebDAV ") == true -> failure.message
-                        failure.message?.startsWith("使用账号") == true -> failure.message
-                        else -> "读取失败，请检查共享路径、账户、证书和网络"
-                    }
-                    toast(message ?: "连接失败")
-                } else if (fd != null) {
+                if (fd != null) {
                     RemotePlayback.launch(ctx, requireNotNull(fd))
                 } else {
                     if (save) saveFavorite(share)

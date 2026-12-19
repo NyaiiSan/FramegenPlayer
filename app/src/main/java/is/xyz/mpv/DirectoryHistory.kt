@@ -51,23 +51,25 @@ internal data class DirectoryRecord(
 
     fun encode(key: SecretKey): ByteArray {
         val bytes = ByteArrayOutputStream()
-        DataOutputStream(bytes).use { out ->
-            out.writeByte(1)
-            out.writeUTF(id)
-            out.writeInt(index)
-            with(origin) {
-                out.writeUTF(type.name)
-                out.writeUTF(address)
-                out.writeUTF(title)
-                out.writeUTF(favorite)
-                out.writeBoolean(login)
-                out.writeInt(path.size)
-                path.forEach(out::writeUTF)
-            }
-            out.writeInt(videos.size)
-            videos.forEach { out.writeUTF(it.name); out.writeUTF(it.documentId) }
-        }
+        DataOutputStream(bytes).use(::writeTo)
         return SealedBytes.encrypt(bytes.toByteArray(), "playlist", key)
+    }
+
+    fun writeTo(out: DataOutputStream) {
+        out.writeByte(1)
+        out.writeUTF(id)
+        out.writeInt(index)
+        with(origin) {
+            out.writeUTF(type.name)
+            out.writeUTF(address)
+            out.writeUTF(title)
+            out.writeUTF(favorite)
+            out.writeBoolean(login)
+            out.writeInt(path.size)
+            path.forEach(out::writeUTF)
+        }
+        out.writeInt(videos.size)
+        videos.forEach { out.writeUTF(it.name); out.writeUTF(it.documentId) }
     }
 
     companion object {
@@ -81,19 +83,21 @@ internal data class DirectoryRecord(
 
         fun decode(bytes: ByteArray, key: SecretKey): DirectoryRecord {
             val plain = SealedBytes.decrypt(bytes, "playlist", key)
-            return DataInputStream(ByteArrayInputStream(plain)).use { input ->
-                require(input.readUnsignedByte() == 1)
-                val id = input.readUTF()
-                val index = input.readInt()
-                val type = DirectoryType.valueOf(input.readUTF())
-                val url = input.readUTF()
-                val title = input.readUTF()
-                val favorite = input.readUTF()
-                val login = input.readBoolean()
-                val path = List(input.readInt()) { input.readUTF() }
-                val videos = List(input.readInt()) { VideoRef(input.readUTF(), input.readUTF()) }
-                DirectoryRecord(DirectoryOrigin(type, url, title, path, favorite, login), videos, index, id)
-            }
+            return DataInputStream(ByteArrayInputStream(plain)).use(::readFrom)
+        }
+
+        fun readFrom(input: DataInputStream): DirectoryRecord {
+            require(input.readUnsignedByte() == 1)
+            val id = input.readUTF()
+            val index = input.readInt()
+            val type = DirectoryType.valueOf(input.readUTF())
+            val url = input.readUTF()
+            val title = input.readUTF()
+            val favorite = input.readUTF()
+            val login = input.readBoolean()
+            val path = List(input.readInt().also { require(it in 0..4096 && it <= input.available() / 2) }) { input.readUTF() }
+            val videos = List(input.readInt().also { require(it in 1..input.available() / 4) }) { VideoRef(input.readUTF(), input.readUTF()) }
+            return DirectoryRecord(DirectoryOrigin(type, url, title, path, favorite, login), videos, index, id)
         }
     }
 }
@@ -136,6 +140,20 @@ internal object DirectoryHistory {
             files.delete(CURSOR)
             release(app, tree)
             main.post(done)
+        }
+    }
+
+    // A restored tree needs a fresh user grant on first use. Keep the list until then.
+    fun restoreBackup(app: Context, record: DirectoryRecord, done: (Boolean) -> Unit) {
+        worker.execute {
+            val ok = runCatching {
+                val files = files(app)
+                val previous = runCatching { readList(files).localTree() }.getOrNull()
+                files.write(LIST, record.copy(id = UUID.randomUUID().toString())::encode)
+                files.delete(CURSOR)
+                if (previous != record.localTree()) release(app, previous)
+            }.isSuccess
+            main.post { done(ok) }
         }
     }
 

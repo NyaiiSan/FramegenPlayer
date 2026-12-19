@@ -50,7 +50,7 @@ public final class WebDavSource implements NetworkSource {
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .followRedirects(false).followSslRedirects(false)
                 .callTimeout(30, TimeUnit.SECONDS);
-        if (!root.isHttps() && (!user.isEmpty() || !password.isEmpty())) {
+        if (!root.isHttps() && (allowLanHttp || !user.isEmpty() || !password.isEmpty())) {
             if (!allowLanHttp) throw new IllegalArgumentException("使用账号时请确认局域网 HTTP 风险");
             // Check the actual route, including numeric literals (OkHttp may skip DNS).
             builder.proxy(Proxy.NO_PROXY).dns(host -> {

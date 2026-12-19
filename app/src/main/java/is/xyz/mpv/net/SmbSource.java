@@ -30,7 +30,9 @@ public final class SmbSource implements NetworkSource {
         URI uri = URI.create(address);
         if (!"smb".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null ||
                 uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null)
-            throw new IllegalArgumentException("请输入 smb://主机/共享名，账号请单独填写");
+            throw new IllegalArgumentException("请检查主机、端口和共享名，账号请单独填写");
+        if (uri.getPort() == 0 || uri.getPort() > 65535)
+            throw new IllegalArgumentException("端口应为 1 到 65535");
         for (String part : uri.getPath().split("/")) {
             if (part.isEmpty()) continue;
             if (!NetworkSource.safeName(part)) throw new IOException("共享路径无效");
@@ -40,7 +42,9 @@ public final class SmbSource implements NetworkSource {
         client = new SMBClient(SmbConfig.builder().withTimeout(20, TimeUnit.SECONDS)
                 .withSoTimeout(30, TimeUnit.SECONDS).build());
         try {
-            Connection connection = client.connect(uri.getHost(), uri.getPort() < 0 ? 445 : uri.getPort());
+            String host = uri.getHost();
+            if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
+            Connection connection = client.connect(host, uri.getPort() < 0 ? 445 : uri.getPort());
             int slash = user.indexOf('\\');
             Session session = connection.authenticate(user.isEmpty() ? AuthenticationContext.guest() :
                     new AuthenticationContext(user.substring(slash + 1), password.toCharArray(),

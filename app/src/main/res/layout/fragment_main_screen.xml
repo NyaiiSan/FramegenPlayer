@@ -8,6 +8,8 @@
             android:gravity="center_vertical" android:layout_marginBottom="20dp">
             <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
                 android:text="@string/framegen_name" android:textAppearance="?attr/textAppearanceHeadlineMedium"/>
+            <Button android:id="@+id/backup" style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content" android:layout_height="48dp" android:text="备份"/>
             <com.google.android.material.button.MaterialButton android:id="@+id/settings"
                 style="@style/Widget.Material3.Button.IconButton"
                 android:layout_width="48dp" android:layout_height="48dp"
