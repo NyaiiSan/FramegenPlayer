@@ -114,6 +114,8 @@
     <string name="pref_frame_generation_hardware_title">ANVIL frame generation hardware</string>
 
     <string name="pref_lsfg_hardware_title">LSFG frame generation hardware</string>
+    <string name="pref_peak_refresh_title">Prefer peak refresh rate during frame generation</string>
+    <string name="pref_peak_refresh_summary">Request the highest refresh rate at the current resolution, even at 2×. May increase power use. When off, targets above 60 fps automatically request a suitable high refresh rate.</string>
 
     <string name="pref_background_play_title">Background playback</string>
     <string name="pref_background_play_summary">Decide when playback should be automatically resumed background.</string>

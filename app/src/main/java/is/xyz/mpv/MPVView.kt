@@ -14,58 +14,141 @@ import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_FLAG
 import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_INT64
 import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_NONE
 import `is`.xyz.mpv.MPVLib.MpvFormat.MPV_FORMAT_STRING
+import kotlin.math.roundToInt
 import kotlin.reflect.KProperty
 
 internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(context, attrs) {
     private var appliedHz = 0f
-    private var listening = false
+    private var playbackWindow: Window? = null
+    private var surfaceReady = false
+    private var surfaceFps = 0f
+    private var windowHz = 0f
     private val displays = context.getSystemService(DisplayManager::class.java)
     private val listener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            if (display?.displayId == id) syncRefreshRate()
+            if (display?.displayId == id) {
+                syncRefreshRate()
+                updateRefreshRequest()
+            }
         }
     }
 
-    fun watchDisplay(enable: Boolean) {
-        if (listening == enable) return
-        listening = enable
-        if (enable) {
+    fun watchDisplay(window: Window?) {
+        if (playbackWindow === window) return
+        if (window != null) {
+            playbackWindow = window
             displays.registerDisplayListener(listener, null)
             syncRefreshRate()
+            updateRefreshRequest()
         } else {
             displays.unregisterDisplayListener(listener)
+            applyWindowMode(null)
+            playbackWindow = null
+            updateRefreshRequest()
         }
     }
 
     // The system may switch modes asynchronously or decline the surface vote.
     // Feed mpv only the rate actually reported for this display.
     private fun syncRefreshRate() {
-        if (!listening) return
+        if (playbackWindow == null) return
         val hz = display?.refreshRate ?: return
         if (!hz.isFinite() || hz <= 0 || hz == appliedHz) return
         MPVLib.setPropertyDouble("display-fps-override", hz.toDouble())
         appliedHz = hz
-        Log.i(TAG, "Display now $hz Hz, video request $requestedHz fps")
+        Log.i(TAG, "Display now $hz Hz, video target $targetFps fps, window request $windowHz Hz")
     }
 
-    var requestedHz = 0f
+    var targetFps = 0f
         set(value) {
             if (field == value) return
             field = value
-            if (holder.surface.isValid) requestRate(holder.surface)
+            updateRefreshRequest()
         }
 
-    private fun requestRate(surface: Surface) {
-        runCatching { surface.setFrameRate(requestedHz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
-            .onFailure { Log.w(TAG, "Display refresh request failed", it) }
+    var preferPeakRefresh = false
+        set(value) {
+            field = value
+            updateRefreshRequest()
+        }
+
+    var playbackPaused = false
+        set(value) {
+            field = value
+            updateRefreshRequest()
+        }
+
+    var multiWindow = false
+        set(value) {
+            field = value
+            updateRefreshRequest()
+        }
+
+    private fun Display.Mode.asPlaybackMode() =
+        PlaybackRefresh.Mode(modeId, physicalWidth, physicalHeight, refreshRate)
+
+    private fun applyWindowMode(mode: PlaybackRefresh.Mode?, fallbackHz: Float = 0f) {
+        val window = playbackWindow ?: return
+        val attrs = window.attributes
+        val id = mode?.id ?: 0
+        windowHz = mode?.hz ?: fallbackHz
+        if (attrs.preferredDisplayModeId == id && attrs.preferredRefreshRate == fallbackHz) return
+        attrs.preferredDisplayModeId = id
+        attrs.preferredRefreshRate = fallbackHz
+        window.attributes = attrs
+        Log.i(TAG, "Window mode request id=$id, $windowHz Hz for $targetFps fps")
+    }
+
+    private fun updateRefreshRequest() {
+        val active = playbackWindow != null && surfaceReady && !playbackPaused
+        val fps = if (active) targetFps else 0f
+        val screen = display
+        val fullScreen = fps > 0f && !multiWindow
+        val mode = if (fullScreen && screen != null) {
+            PlaybackRefresh.select(fps, preferPeakRefresh, screen.mode.asPlaybackMode(),
+                screen.supportedModes.map { it.asPlaybackMode() })
+        } else null
+        // Android 14+ accepts a rate hint even if an adaptive display
+        // exposes no matching high-refresh mode to this application.
+        val fallback = if (Build.VERSION.SDK_INT >= 34 && fullScreen && mode == null && fps > 60f)
+            fps else 0f
+        applyWindowMode(mode, fallback)
+
+        // The video layer keeps its exact cadence, even when the window
+        // requests a higher supported mode such as 120 Hz for 96 fps.
+        if (surfaceReady && holder.surface.isValid && fps != surfaceFps) {
+            runCatching {
+                holder.surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                surfaceFps = fps
+            }.onFailure { Log.w(TAG, "Display refresh request failed", it) }
+        }
+    }
+
+    fun refreshDetails(): String? {
+        val screen = display ?: return null
+        val reported = screen.refreshRate.roundToInt()
+        val mode = screen.mode.refreshRate.roundToInt()
+        return listOfNotNull(
+            if (windowHz > 0f) "申请 ${windowHz.roundToInt()} Hz" else null,
+            if (mode != reported) "模式 $mode Hz" else null,
+            if (mode != reported) "应用 $reported Hz" else "系统 $reported Hz",
+        ).joinToString(" · ")
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         super.surfaceCreated(holder)
+        surfaceReady = true
         syncRefreshRate()
-        if (requestedHz > 0) requestRate(holder.surface)
+        updateRefreshRequest()
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
+        surfaceFps = 0f
+        applyWindowMode(null)
+        super.surfaceDestroyed(holder)
     }
 
     override fun initOptions() {

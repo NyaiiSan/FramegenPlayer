@@ -276,6 +276,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         addOnPictureInPictureModeChangedListener { info ->
             onPiPModeChangedImpl(info.isInPictureInPictureMode)
         }
+        addOnMultiWindowModeChangedListener { info ->
+            player.multiWindow = info.isInMultiWindowMode
+        }
     }
 
     private var playbackHasStarted = false
@@ -531,6 +534,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
 
         gestures.syncSettings(prefs, resources)
+        player.preferPeakRefresh = prefs.getBoolean(PlaybackRefresh.PREFER_PEAK, false)
 
         val statsMode = prefs.getString("stats_mode", "") ?: ""
         this.statsFPS = statsMode == "native_fps"
@@ -563,14 +567,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     override fun onStart() {
         super.onStart()
         activityIsStopped = false
-        player.watchDisplay(true)
+        player.multiWindow = isInMultiWindowMode
+        player.playbackPaused = psc.pause
+        player.watchDisplay(window)
         restartStats()
     }
 
     override fun onStop() {
         super.onStop()
         activityIsStopped = true
-        player.watchDisplay(false)
+        player.watchDisplay(null)
         fadeHandler.removeCallbacks(statsTick)
     }
 
@@ -749,15 +755,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             if (!statsFPS || activityIsStopped || isFinishing || isDestroyed) return
             val data = MPVLib.getPropertyString("framegen-stats")
             val drops = MPVLib.getPropertyInt("frame-drop-count") ?: 0
-            val hz = player.display?.refreshRate?.roundToInt()
-            val target = player.requestedHz.roundToInt()
+            val target = player.targetFps.roundToInt()
             val info = listOfNotNull(
                 if (activeMult > 1) "${engineLabel()} ×$activeMult" else "原帧率",
                 if (target > 0) "目标 $target fps" else null,
-                hz?.let { "屏幕 $it Hz" },
             ).joinToString("   ")
-            binding.statsTextView.text = meter.sample(data, SystemClock.elapsedRealtime()) +
-                "   丢帧 $drops\n$info"
+            binding.statsTextView.text = listOfNotNull(
+                meter.sample(data, SystemClock.elapsedRealtime()) + "   丢帧 $drops",
+                info, player.refreshDetails(),
+            ).joinToString("\n")
             fadeHandler.postDelayed(this, 1000)
         }
     }
@@ -1442,7 +1448,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         val mult = if (vfiReason.isEmpty()) FrameGen.multiplier(this) else 1
         setVfi(mult, backend.takeIf { mult > 1 })
-        player.requestedHz = FrameGenRouting.requestedHz(fps, mult)
+        player.targetFps = FrameGenRouting.requestedHz(fps, mult)
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
@@ -1495,12 +1501,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             else "$label     目标 ${(fps * it).roundToInt()} 帧/秒"
         }
         val estimated = player.estimatedVfFps?.takeIf { it.isFinite() && it > 0 }?.roundToInt()
-        val refresh = player.display?.refreshRate?.roundToInt()
+        val refresh = player.refreshDetails()
         val builder = playerDialog()
         val header = FrameRateHeaderBinding.inflate(LayoutInflater.from(builder.context))
         header.status.text = status
         header.details.text = listOfNotNull(estimated?.let { "预计输出 $it 帧/秒" },
-            refresh?.let { "屏幕 $it Hz" }).joinToString(" · ")
+            refresh).joinToString(" · ")
         header.details.isVisible = header.details.text.isNotEmpty()
         builder.setCustomTitle(header.root)
             .setSingleChoiceItems(choices.toTypedArray(), FrameGen.multiplier(this) - 1) { d, index ->
@@ -1868,6 +1874,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun updatePlaybackStatus(paused: Boolean) {
+        player.playbackPaused = paused
         val r = if (paused) R.drawable.ic_play_arrow_black_24dp else R.drawable.ic_pause_black_24dp
         binding.playBtn.setImageResource(r)
 
@@ -2092,7 +2099,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 meter.reset()
                 anvilFailed = false
                 lsfgFailed = false
-                player.requestedHz = 0f
+                player.targetFps = 0f
                 setVfi(1, null)
             }
             MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED -> updateVfi()
