@@ -1,6 +1,7 @@
 // LSFG from Camille LaVey / the Eden Emulator Project, following upstream lsfg-vk (PancakeTAS). Ported to WinNative and DroidDeck by @maxjivi05. GPL-3.0-or-later.
 
 #include "lsfg_dll.h"
+#include "lsfg_dxbc.h"
 
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 namespace lsfg {
 namespace {
@@ -67,7 +69,10 @@ public:
         fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (fd_ < 0) return false;
         struct stat info{};
-        if (fstat(fd_, &info) != 0 || info.st_size <= 0) { close(); return false; }
+        if (fstat(fd_, &info) != 0 || info.st_size <= 0 || info.st_size > 64 * 1024 * 1024) {
+            close();
+            return false;
+        }
         size_ = (size_t)info.st_size;
         void* m = mmap(nullptr, size_, PROT_READ, MAP_PRIVATE, fd_, 0);
         if (m == MAP_FAILED) { close(); return false; }
@@ -308,13 +313,10 @@ bool renumberBindingsSetOrder(std::vector<uint32_t>& w) {
     return true;
 }
 
-bool adoptSpirv(const uint8_t* blob, uint32_t size, std::vector<uint32_t>& outWords) {
-    if (!isSpirvModule(blob, size)) return false;
-    const size_t wordCount = size / sizeof(uint32_t);
-    if (wordCount > kMaxSpirvWords) return false;
-
-    outWords.resize(wordCount);
-    memcpy(outWords.data(), blob, wordCount * sizeof(uint32_t));
+bool prepareSpirv(std::vector<uint32_t>& outWords) {
+    const size_t wordCount = outWords.size();
+    if (wordCount < kSpirvHeaderWords || wordCount > kMaxSpirvWords ||
+        outWords[0] != kSpirvMagic) return false;
     // Bound walking and require a compute entry point before passing the
     // imported resource to Vulkan. This is a format check, not a sandbox.
     if (outWords[1] < 0x10000 || outWords[1] > kSpirv16 || outWords[4] ||
@@ -377,6 +379,7 @@ const char* statusName(DllStatus s) {
         case DllStatus::NotInstalled:          return "not installed";
         case DllStatus::NotPortableExecutable: return "not a PE file";
         case DllStatus::MissingShaders:        return "missing shaders";
+        case DllStatus::TranslationFailed:     return "DXBC translation failed";
     }
     return "unknown";
 }
@@ -385,34 +388,120 @@ const char* variantName(Variant v) {
     switch (v) {
         case Variant::SpirvFp16:      return "spirv-fp16";
         case Variant::SpirvFp32:      return "spirv-fp32";
+        case Variant::DxbcTranslated: return "dxbc-translated";
         case Variant::None:           return "none";
     }
     return "none";
+}
+
+namespace {
+// One in-memory entry per process. Compare actual input, never paths or mtimes:
+// an import replaces the file atomically and the staged path differs from it.
+std::mutex cacheMutex;
+std::vector<std::vector<uint8_t>> cachedSource;
+ModuleSet cachedSet;
+
+// Descriptor order matches DXVK compute binding ranges (CBV, sampler, SRV, UAV)
+// after renumberBindingsSetOrder. Reject changed passes before creating pipelines.
+DxbcLayout expectedLayout(uint32_t id) {
+    if (id == kShaderMipmaps) return {1, 1, 1, 7};
+    if (id == kShaderGenerate) return {1, 2, 5, 1};
+    constexpr DxbcLayout passes[] = {
+        {1,2,5,3}, {1,2,6,1}, {0,1,3,2}, {0,1,2,2}, {0,1,2,2}, // 280
+        {1,2,4,1}, {0,1,3,2}, {0,1,2,2}, {0,1,2,2}, {1,2,4,1},
+        {0,1,1,1}, {0,1,1,1}, {0,1,1,2}, {0,1,2,2}, {0,1,1,1}, // 290
+        {0,1,1,1}, {0,1,1,1}, {1,2,2,1}, {0,1,6,2}, {0,1,2,2},
+        {0,1,2,2}, {0,1,2,2}, {1,1,2,6},
+    };
+    static_assert(sizeof(passes) / sizeof(*passes) + 2 == kShaderCount);
+    return passes[id - kShaderChainFirst];
+}
+
+bool nativeSet(const ResourceTable& t, Variant variant, ModuleSet& out) {
+    const auto offset = variantOffset(variant);
+    if (!hasNativeVariant(t, offset)) return false;
+    ModuleSet result;
+    result.variant = variant;
+    for (auto id : shaderIds()) {
+        const auto index = id + offset;
+        if (t.size[index] / 4 > kMaxSpirvWords) return false;
+        Module m{id, std::vector<uint32_t>(t.size[index] / 4)};
+        memcpy(m.words.data(), t.data[index], t.size[index]);
+        if (!prepareSpirv(m.words)) return false;
+        result.modules.push_back(std::move(m));
+    }
+    out = std::move(result);
+    return true;
+}
+
+DllStatus buildSet(const ResourceTable& t, ModuleSet& out, bool fp16) {
+    if ((fp16 && nativeSet(t, Variant::SpirvFp16, out)) ||
+        nativeSet(t, Variant::SpirvFp32, out)) return DllStatus::Ok;
+
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    bool hit = cachedSource.size() == shaderIds().size();
+    size_t total = 0, i = 0;
+    for (auto id : shaderIds()) {
+        total += t.size[id];
+        if (total > 8 * 1024 * 1024 || !isComputeDxbc(t.data[id], t.size[id]))
+            return DllStatus::MissingShaders;
+        hit = hit && cachedSource[i].size() == t.size[id] &&
+              !memcmp(cachedSource[i].data(), t.data[id], t.size[id]);
+        ++i;
+    }
+    if (hit) {
+        out = cachedSet;
+        return DllStatus::Ok;
+    }
+    ModuleSet result;
+    result.variant = Variant::DxbcTranslated;
+    std::vector<std::vector<uint8_t>> source;
+    for (auto id : shaderIds()) {
+        Module m{id, {}};
+        DxbcLayout layout{};
+        if (!translateDxbc(t.data[id], t.size[id], m.words, &layout) ||
+            layout != expectedLayout(id) || !prepareSpirv(m.words))
+            return DllStatus::TranslationFailed;
+        result.modules.push_back(std::move(m));
+        source.emplace_back(t.data[id], t.data[id] + t.size[id]);
+    }
+    cachedSet = std::move(result);
+    cachedSource = std::move(source);
+    out = cachedSet;
+    return DllStatus::Ok;
+}
+}
+
+void clearTranslationCache() {
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    cachedSource.clear();
+    cachedSet = {};
 }
 
 DllStatus loadModules(const std::string& dllPath, ModuleSet& set, bool fp16) {
     set = {};
     PeImage img;
     if (!img.open(dllPath)) return DllStatus::NotInstalled;
-    ResourceTable table{};
-    const auto status = parseResources(img, table);
-    if (status != DllStatus::Ok) return status;
+    ResourceTable t{};
+    const auto status = parseResources(img, t);
+    return status == DllStatus::Ok ? buildSet(t, set, fp16) : status;
+}
 
-    // Read native SPIR-V directly. Never run the Windows DLL or translate DXBC.
-    if (fp16 && hasNativeVariant(table, kVariantFp16Offset))
-        set.variant = Variant::SpirvFp16;
-    else if (hasNativeVariant(table, kVariantFp32Offset))
-        set.variant = Variant::SpirvFp32;
-    else
-        return DllStatus::MissingShaders;
-    for (auto id : shaderIds()) {
-        const auto index = id + variantOffset(set.variant);
-        Module m;
-        m.id = id;
-        if (!adoptSpirv(table.data[index], table.size[index], m.words))
-            return DllStatus::MissingShaders;
-        set.modules.push_back(std::move(m));
+unsigned inspectDll(const std::string& path) {
+    PeImage img;
+    ResourceTable t{};
+    if (!img.open(path) || parseResources(img, t) != DllStatus::Ok) return 0;
+    unsigned bits = 0;
+    bool fourth = true;
+    for (unsigned i = 401; i <= 432 && fourth; ++i)
+        fourth = isComputeDxbc(t.data[i], t.size[i]);
+    if (fourth) bits |= FourthGenerationCandidate;
+    ModuleSet set;
+    if (buildSet(t, set, true) == DllStatus::Ok) {
+        bits |= Gpu;
+        if (set.variant == Variant::SpirvFp16) bits |= NpuCandidate;
+        if (set.variant == Variant::DxbcTranslated) bits |= Translated;
     }
-    return DllStatus::Ok;
+    return bits;
 }
 }

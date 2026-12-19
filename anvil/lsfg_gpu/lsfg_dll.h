@@ -13,6 +13,7 @@ enum class DllStatus {
     NotInstalled,
     NotPortableExecutable,
     MissingShaders,
+    TranslationFailed,
 };
 
 constexpr uint32_t kSpirv16 = 0x00010600u;
@@ -21,6 +22,7 @@ enum class Variant {
     None = 0,
     SpirvFp16,
     SpirvFp32,
+    DxbcTranslated,
 };
 
 constexpr uint32_t kShaderMipmaps   = 255u;
@@ -51,4 +53,8 @@ const char* statusName(DllStatus s);
 const char* variantName(Variant v);
 
 DllStatus loadModules(const std::string& dllPath, ModuleSet& set, bool fp16);
+// Import flags. A candidate fourth-generation set is never dispatched as LSFG 3.
+enum DllFeatures { Gpu = 1, NpuCandidate = 2, FourthGenerationCandidate = 4, Translated = 8 };
+unsigned inspectDll(const std::string& path);
+void clearTranslationCache();
 }

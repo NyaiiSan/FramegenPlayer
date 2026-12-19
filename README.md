@@ -103,7 +103,7 @@ journalctl --user -u framegen-actions.service -n 50
 | ANVIL · NPU | 1920×1080 | 正常 P 帧使用编码运动矢量，B 帧或缺少矢量时对相邻画面做分块运动估计。每对帧用 QNN 计算一次中点，3× 和 4× 时由 Vulkan 根据原帧、中点和平滑后的运动场合成其余画面，避免在播放线程逐像素合成。 |
 | ANVIL · GPU | 1920×1080 | 使用运动矢量或分块估计结果，通过 Vulkan 平滑运动场并直接合成每张中间帧。该路线不运行 ANVIL-S 神经网络，画质可能与 NPU 路线不同。 |
 | LSFG · NPU（实验） | 1280×720 或 1920×1080 | 将软解帧转换为 RGBA 共享缓冲，按原始宽高的 80% 估计运动。Hexagon 在每个目标时间点合成画面，再转换回 YUV 交给 mpv。3× 和 4× 时，CPU 转换上一张输出的同时，DSP 在独立缓冲区计算下一张。 |
-| LSFG · GPU（实验） | 1280×720 或 1920×1080 | 使用 Vulkan 1.3 和 DLL 中的 25 个原生 SPIR-V 模块。每帧共用一次运动分析，按时间点生成 1–3 张中间帧，一次提交并读回。首次启动和跳转后需预热。 |
+| LSFG · GPU（实验） | 1280×720 或 1920×1080 | 使用 Vulkan 1.3。优先加载原生 SPIR-V，也可在本机将 25 个兼容的 DXBC 着色器转换为 SPIR-V。每帧共用一次运动分析，按时间点生成 1–3 张中间帧。首次启动和跳转后需预热。 |
 
 各引擎支持逐行 SDR 视频，最高 31 fps。开启补帧时自动使用软件解码。8 位 YUV420P 直接处理，10 位 YUV420P（包括 HEVC Main 10 SDR）、P010、NV12、NV21 和 8/10 位平面 YUV422、YUV444 会先转换为 8 位 YUV420P。10 位转 8 位使用有序抖动，原文件不变，播放时色深会降低。补帧引擎的色彩转换仍以 BT.709 有限范围为基准。
 
@@ -114,9 +114,11 @@ journalctl --user -u framegen-actions.service -n 50
 ### 使用 LSFG
 
 1. 在首页点引擎选择按钮，选择「导入 Lossless.dll」。使用自己持有的 Lossless Scaling 文件，最大 64 MiB。请仅导入可信来源的文件。NPU 读取模型参数，GPU 会运行其中的计算着色器。播放器不加载 Windows 可执行代码。请勿提交或上传此文件。
-2. NPU 首次播放时准备模型并检测 FastRPC 和 Tier 2 能力。GPU 优先选择受支持的 FP16 模块，也可使用 FP32 模块。仅含 DXBC 的文件不支持 GPU 补帧。导入成功仅表示已复制文件。
+2. 导入时检查资源，在本机试转换兼容的 DXBC 模块并校验绑定布局。检查失败保留原文件。仅支持 GPU 时临时使用 GPU，保留已保存的 NPU 偏好。转换缓存仅保留在进程内，重启后首次使用时重新建立。NPU 仍需要兼容的原生 FP16 模块，首次播放时检查模型、FastRPC 和 Tier 2 能力。
 3. 若模型、DSP 或 Vulkan 初始化失败，播放器提示后按 ANVIL 自己的硬件偏好回退。720p 等 ANVIL 不支持的输入保留原帧率。不会覆盖已保存的 LSFG 设置。
 4. 从相同菜单切换引擎，更换 DLL 或删除应用内副本和参数缓存。
+
+**新版 DLL 兼容范围**　当前播放使用 LSFG 3 兼容管线。检测到疑似 LSFG 4 的 32 个计算模块时，仍须有完整的兼容管线才能导入。LSFG 4 的纹理连接、历史帧更新和插帧时刻尚未验证，不会把这组模块交给旧管线。开发者可在自己的机器上运行 `.local/ci/droiddeck/test_lsfg /path/to/Lossless.dll` 检查转换结果。该工具只读文件，不执行着色器，不导出模型。请勿向 Git 或 Actions 提交 DLL。
 
 接入参考 [DroidDeck #3674](https://github.com/Droid-Deck/DroidDeck/pull/3674) 和 [#3999](https://github.com/Droid-Deck/DroidDeck/pull/3999)。本项目复用其底层 LSFG 引擎，由 mpv 负责视频时钟和显示，不依赖游戏窗口或系统注入。能使用 QNN 的手机仍可能拒绝运行自定义 DSP 模块。没有针对具体机型的上屏帧率承诺。
 
@@ -133,7 +135,7 @@ journalctl --user -u framegen-actions.service -n 50
 
 Android 层需要 JDK 17 和 Android SDK 35。运行 `./gradlew :app:testDefaultDebugUnitTest` 及 `python3 ci/test_build.py`。直接用 Gradle 只能检查应用层，完整安装包还需要原生播放器、厂商库和模型。
 
-完整构建使用 Ubuntu 24.04 x86_64、Clang/LLD 18、Docker、Android SDK 和 NDK r29。以 [手动工作流](.github/workflows/build.yml) 的步骤为准。对应工具全部就绪后，在干净的检出目录运行以下命令。
+完整构建使用 Ubuntu 24.04 x86_64、Clang/LLD 18、libvulkan-dev、Docker、Android SDK 和 NDK r29。以 [手动工作流](.github/workflows/build.yml) 的步骤为准。对应工具全部就绪后，在干净的检出目录运行以下命令。
 
 ```bash
 export FRAMEGEN_GROUP=elite

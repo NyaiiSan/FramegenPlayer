@@ -114,7 +114,7 @@ static int mp_property_framegen_stats(void *ctx, struct m_property *prop,
         cmd.write_text(text.replace(marker, function + marker))
 
 
-def register(mpv, sdk, lsfg=None):
+def register(mpv, sdk, lsfg=None, dxbc=None):
     include = sdk.resolve() / "include"
     if not (include / "QNN/QnnInterface.h").is_file():
         raise FileNotFoundError(f"QAIRT SDK missing under {include}")
@@ -129,6 +129,12 @@ def register(mpv, sdk, lsfg=None):
     gpu = SOURCE.parent / "lsfg_gpu"
     shutil.copytree(gpu, mpv / "video/lsfg_gpu", dirs_exist_ok=True)
     gpu_sources = ", ".join(f"'video/lsfg_gpu/{p.name}'" for p in sorted(gpu.glob("*.cpp")))
+    dxbc = dxbc or SOURCE.parents[1] / ".local/ci/droiddeck/app/src/main/cpp/thirdparty/dxbc"
+    if not (dxbc / "src/dxbc/dxbc_module.cpp").is_file():
+        raise FileNotFoundError("Run bash ci/lsfg.sh to prepare the DXBC translator")
+    shutil.copytree(dxbc, mpv / "video/dxbc", dirs_exist_ok=True)
+    dxbc_sources = ", ".join(f"'video/dxbc/{p.relative_to(dxbc).as_posix()}'"
+                             for p in sorted((dxbc / "src").glob("*/*.cpp")))
     sources = ", ".join(f"'video/filter/lsfg/{p.name}'" for p in sorted(host.glob("*.c")))
     insert(mpv / "filters/user_filters.h", "extern const struct mp_user_filter_entry vf_format;",
            "extern const struct mp_user_filter_entry vf_anvil;")
@@ -136,8 +142,12 @@ def register(mpv, sdk, lsfg=None):
     insert(mpv / "meson.build", "    'video/filter/vf_format.c',", "    'video/filter/vf_anvil.c',")
     insert(mpv / "meson.build", "    'video/filter/vf_anvil.c',", f"    {sources},")
     insert(mpv / "meson.build", "    'video/filter/vf_anvil.c',", f"    {gpu_sources},")
+    insert(mpv / "meson.build", "    'video/filter/vf_anvil.c',", f"    {dxbc_sources},")
     insert(mpv / "meson.build", "    dependencies += cc.find_library('android')",
            "    add_languages('cpp', native: false)\n"
+           "    foreach sub : ['dxbc', 'dxvk', 'spirv', 'util']\n"
+           "        add_project_arguments('-isystem' + meson.project_source_root() + '/video/dxbc/include/' + sub, language: 'cpp')\n"
+           "    endforeach\n"
            "    add_project_link_arguments('-static-libstdc++', language: 'cpp')\n"
            "    dependencies += cc.find_library('log')")
     # mpv uses GLES for display. ANVIL links the NDK Vulkan loader independently.

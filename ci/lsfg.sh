@@ -13,4 +13,20 @@ CLANG=clang++-18 LLD=ld.lld-18 bash "$src/build_dsp.sh" "$assets"
 cp "$src/LICENSE" "$src/THIRD_PARTY_NOTICES.md" "$assets/"
 cp -R "$src/LICENSES" "$assets/"
 cp anvil/lsfg_gpu/NOTICE.md "$assets/LSFG-Vulkan.md"
+# Standalone DXVK shader translator only. Never fetch any user DLL or shader data.
+deck="$PWD/.local/ci/droiddeck"
+deck_rev=ff0338b5d4eb738fe925afc6af5de2d9e447e3b9
+git init -q "$deck"
+git -C "$deck" sparse-checkout set --no-cone '/app/src/main/cpp/thirdparty/dxbc/'
+git -C "$deck" config remote.origin.url https://github.com/Droid-Deck/DroidDeck.git
+git -C "$deck" config remote.origin.promisor true
+git -C "$deck" fetch --depth 1 --filter=blob:none origin "$deck_rev"
+git -C "$deck" checkout -q --detach "$deck_rev"
+test "$(git -C "$deck" rev-parse HEAD)" = "$deck_rev"
+dxbc="$deck/app/src/main/cpp/thirdparty/dxbc"
+cp "$dxbc/LICENSE.md" "$assets/DXVK-LICENSE.md"
+clang++-18 -std=c++20 -Ianvil/lsfg_gpu -I"$dxbc/include/dxbc" -I"$dxbc/include/dxvk" \
+    -I"$dxbc/include/spirv" -I"$dxbc/include/util" "$dxbc"/src/*/*.cpp \
+    ci/test_lsfg.cpp anvil/lsfg_gpu/lsfg_dxbc.cpp -o "$deck/test_lsfg"
+"$deck/test_lsfg"
 CC=clang-18 CXX=g++ bash "$src/tests/run.sh"

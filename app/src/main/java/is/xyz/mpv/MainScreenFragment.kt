@@ -68,13 +68,11 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         if (uri != null) {
             val app = requireContext().applicationContext
             worker.execute {
-                val ok = runCatching { FrameGen.importDll(app, uri) }.isSuccess
-                if (ok) PreferenceManager.getDefaultSharedPreferences(app).edit()
-                    .putBoolean(FrameGen.LSFG, true).apply()
+                val model = runCatching { FrameGen.importDll(app, uri) }.getOrNull()
                 main.post {
                     if (view != null) {
                         refreshEngine()
-                        toast(if (ok) "已导入，首次播放时检查模型和 DSP" else "导入失败，请选择 64 MiB 以内的 Lossless.dll")
+                        toast(model?.message() ?: "导入失败，请选择 64 MiB 以内的 Lossless.dll")
                     }
                 }
             }
@@ -103,6 +101,12 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         }
         refreshEngine()
         refreshFavorites()
+        val app = requireContext().applicationContext
+        worker.execute {
+            if (runCatching { FrameGen.checkOlderImport(app) }.getOrDefault(false)) {
+                main.post { if (this@MainScreenFragment.view === view) refreshEngine() }
+            }
+        }
     }
 
     override fun onResume() {
@@ -144,7 +148,10 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         }
         screen.hint.text = when (backend) {
             FrameGenBackend.LSFG_NPU -> "Hexagon Tier 2 · 3×/4× 使用重叠输出与 CPU 转换 · 720p / 1080p SDR"
-            FrameGenBackend.LSFG_GPU -> "LSFG · Vulkan GPU · 720p / 1080p SDR · 需原生 SPIR-V 着色器"
+            FrameGenBackend.LSFG_GPU -> when {
+                FrameGen.model(ctx).translated -> "LSFG 3 兼容模式 · DXBC 转 Vulkan · 720p / 1080p SDR"
+                else -> "LSFG · Vulkan GPU · 720p / 1080p SDR"
+            }
             FrameGenBackend.ANVIL_GPU ->
                 "ANVIL · Vulkan GPU 生成全部中间帧 · 1080p SDR，最高 31 fps"
             FrameGenBackend.ANVIL_NPU -> "ANVIL · NPU 生成中点，GPU 生成其余时刻 · 1080p SDR，最高 31 fps"
@@ -176,9 +183,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     dialog = MaterialAlertDialogBuilder(ctx).setTitle("删除 LSFG 数据？")
                         .setMessage("删除应用内的 DLL 副本和模型缓存，切换回 ANVIL。")
                         .setNegativeButton("取消", null).setPositiveButton("删除") { _, _ ->
-                            prefs.edit().putBoolean(FrameGen.LSFG, false).apply()
                             worker.execute {
-                                val ok = FrameGen.dll(ctx).delete() && FrameGen.params(ctx).deleteRecursively()
+                                val ok = runCatching { FrameGen.removeDll(ctx) }.getOrDefault(false)
                                 main.post {
                                     if (view != null) {
                                         refreshEngine()
@@ -189,7 +195,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                         }.show()
                 }
                 else -> dialog = MaterialAlertDialogBuilder(ctx).setTitle("导入 LSFG 模型")
-                    .setMessage("请选择你自己拥有的 Lossless.dll。仅导入可信来源的文件。NPU 读取模型权重，GPU 使用文件中的 Vulkan 着色器。首次加载可能需要几秒。不支持时将尝试 ANVIL。")
+                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。导入时在本机检查着色器。仅含 DXBC 的文件将使用 GPU 运行 LSFG 3 兼容模式。暂不支持 LSFG 4 补帧。")
                     .setNegativeButton("取消", null).setPositiveButton("选择文件") { _, _ ->
                         dllPicker.launch(arrayOf("*/*"))
                     }.show()

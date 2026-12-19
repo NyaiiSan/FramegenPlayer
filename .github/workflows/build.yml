@@ -53,7 +53,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake pkg-config libtool ninja-build gperf python3-venv nasm gettext clang-18 lld-18 libclang-rt-18-dev
+          sudo apt-get install -y autoconf automake pkg-config libtool ninja-build gperf python3-venv nasm gettext clang-18 lld-18 libclang-rt-18-dev libvulkan-dev
           python3 -m venv "$RUNNER_TEMP/native"
           "$RUNNER_TEMP/native/bin/pip" install 'meson==1.8.5' jinja2 markupsafe packaging
           echo "$RUNNER_TEMP/native/bin" >> "$GITHUB_PATH"

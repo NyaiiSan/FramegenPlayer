@@ -14,7 +14,7 @@
 namespace lsfg {
 
 LsfgShaders::LsfgShaders(const Device& device_, const std::string& dll_path,
-                         bool fp16)
+                         bool fp16, bool supportsDxbc)
     : device{device_.Handle()} {
     ModuleSet set;
     const DllStatus status = loadModules(dll_path, set, fp16);
@@ -23,6 +23,10 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& dll_path,
         return;
     }
 
+    if (set.variant == Variant::DxbcTranslated && !supportsDxbc) {
+        SHADER_LOGE("DXBC shaders require vulkanMemoryModel and storage image writes without format");
+        return;
+    }
     for (const Module& module : set.modules) {
         if (module.words.size() <= 5 || module.words[1] > kSpirv16) return;
         VkShaderModuleCreateInfo module_ci{};

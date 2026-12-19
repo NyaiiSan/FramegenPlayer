@@ -156,6 +156,13 @@ class PreferenceActivity : AppCompatActivity(),
                 FrameGen.LSFG_HARDWARE to R.array.lsfg_hardware_entries,
             )) {
                 val pref = findPreference<ListPreference>(key) ?: continue
+                if (key == FrameGen.LSFG_HARDWARE) {
+                    pref.isEnabled = !FrameGen.model(requireContext()).gpuOnly
+                    if (!pref.isEnabled) {
+                        pref.summary = "当前 DLL 仅支持 GPU · 已保留原硬件偏好"
+                        continue
+                    }
+                }
                 val entries = resources.getStringArray(entriesRes)
                 val label: (String?) -> CharSequence = { value ->
                     entries.getOrElse(values.indexOf(value)) { entries.first() }

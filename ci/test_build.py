@@ -32,7 +32,9 @@ class BuildTest(unittest.TestCase):
                 entries[f"lib/arm64-v8a/libQnnHtp{arch}Stub.so"] = b"test"
             for lib in ("mpv", "avcodec", "player", "QnnSystem", "QnnHtp", "QnnHtpPrepare"):
                 entries[f"lib/arm64-v8a/lib{lib}.so"] = (
-                    b"ANVIL VFI LSFG Tier 2 LSFG Vulkan ANVIL[GPU-only] fgvideo framegen-stats framegen-fast eglGetFrameTimestampsANDROID")
+                    b"ANVIL VFI LSFG Tier 2 LSFG Vulkan ANVIL[GPU-only] fgvideo framegen-stats framegen-fast "
+                    b"eglGetFrameTimestampsANDROID Java_is_xyz_mpv_MPVLib_probeLsfg dxbc-translated")
+            entries["assets/lsfg/DXVK-LICENSE.md"] = b"test"
             entries["assets/lsfg/libthorflow_skel.so"] = b"dsp"
             apk = self.root / f"{group}.apk"
             with patch.object(check_apk, "TARGETS", targets):
@@ -74,8 +76,13 @@ class BuildTest(unittest.TestCase):
         host = self.root / "host"
         host.mkdir()
         (host / "lsfg_npu_local.c").touch()
+        dxbc = self.root / "dxbc"
+        (dxbc / "src/dxbc").mkdir(parents=True)
+        (dxbc / "src/dxbc/dxbc_module.cpp").touch()
         for _ in range(2):
-            register_filter.register(mpv, sdk, host)
+            register_filter.register(mpv, sdk, host, dxbc)
+        self.assertEqual((mpv / "meson.build").read_text().count("video/dxbc/src/dxbc/dxbc_module.cpp"), 1)
+        self.assertTrue((mpv / "video/dxbc/src/dxbc/dxbc_module.cpp").is_file())
         self.assertEqual((mpv / "meson.build").read_text().count("lsfg_npu_local.c"), 1)
         self.assertEqual((mpv / "player/command.c").read_text().count('"framegen-stats"'), 1)
         self.assertEqual((mpv / "player/command.c").read_text().count("atomic_store(&fg_stats.fast, stride)"), 1)

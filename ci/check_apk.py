@@ -16,6 +16,7 @@ def check(file):
                          f"assets/anvil/{model}/libQnnHtp{arch}Skel.so",
                          f"assets/anvil/{model}/context.serialized.bin"]
         required.append("assets/lsfg/libthorflow_skel.so")
+        required.append("assets/lsfg/DXVK-LICENSE.md")
         if any(n.lower().endswith(".dll") for n in apk.namelist()):
             raise ValueError("Private DLL must not be packaged")
         for name in required:
@@ -25,7 +26,8 @@ def check(file):
         if b"fgvideo" not in apk.read(native + "libplayer.so"):
             raise ValueError("Missing directory stream registration")
         for marker in (b"ANVIL VFI", b"LSFG Tier 2", b"LSFG Vulkan", b"ANVIL[GPU-only]",
-                       b"framegen-stats", b"framegen-fast",
+                       b"framegen-stats", b"framegen-fast", b"Java_is_xyz_mpv_MPVLib_probeLsfg",
+                       b"dxbc-translated",
                        b"eglGetFrameTimestampsANDROID"):
             if marker not in mpv:
                 raise ValueError(f"Missing filter in libmpv: {marker!r}")

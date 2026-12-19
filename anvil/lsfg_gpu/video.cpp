@@ -99,7 +99,7 @@ struct lsfg_gpu {
         features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
         features.pNext = &f11;
         vkGetPhysicalDeviceFeatures2(pd, &features);
-        // Only enable features used by native SPIR-V compute passes.
+        // DXVK emits SPIR-V 1.6 with the Vulkan memory model.
         VkPhysicalDeviceVulkan13Features use13{};
         use13.sType = f13.sType;
         use13.maintenance4 = f13.maintenance4;
@@ -107,6 +107,7 @@ struct lsfg_gpu {
         use12.sType = f12.sType;
         use12.pNext = &use13;
         use12.shaderFloat16 = f12.shaderFloat16;
+        use12.vulkanMemoryModel = f12.vulkanMemoryModel;
         use12.scalarBlockLayout = f12.scalarBlockLayout;
         VkPhysicalDeviceVulkan11Features use11{};
         use11.sType = f11.sType;
@@ -146,7 +147,8 @@ struct lsfg_gpu {
         fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         if (vkCreateFence(device, &fi, nullptr, &fence)) return false;
 
-        lsfg::LsfgShaders shaders(owner, dll, f12.shaderFloat16);
+        lsfg::LsfgShaders shaders(owner, dll, f12.shaderFloat16,
+            use12.vulkanMemoryModel && enabled.shaderStorageImageWriteWithoutFormat);
         if (!shaders.IsValid()) return false;
         chain = std::make_unique<lsfg::LsfgChain>(owner, shaders, extent, lsfg::LSFG_DEFAULT_FORMAT, 0.8f);
         if (!chain->Valid() || !allocate(planes[0], true)) return false;
