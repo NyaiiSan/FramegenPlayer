@@ -1,0 +1,79 @@
+name: Sign APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "未签名 APK 的直链（HTTP/HTTPS，无需登录）"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out signing scripts
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Java for apksigner
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check signing secrets
+        env:
+          SIGNING_READY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [[ "$SIGNING_READY" != true ]]; then
+            echo "::error::Missing Android signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, ANDROID_KEYSTORE_PASSWORD)." >&2
+            exit 1
+          fi
+      - name: Install Android build tools
+        run: |
+          : "${ANDROID_HOME:?ANDROID_HOME is not set}"
+          source buildscripts/include/depinfo.sh
+          apksigner="$ANDROID_HOME/build-tools/$v_sdk_build_tools/apksigner"
+          if [[ ! -x "$apksigner" ]]; then
+            manager=$(command -v sdkmanager || true)
+            for candidate in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+                             "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                manager=$candidate
+                break
+              fi
+            done
+            if [[ -z "$manager" || ! -x "$manager" ]]; then
+              echo "::error::sdkmanager not found; cannot install build-tools $v_sdk_build_tools." >&2
+              exit 1
+            fi
+            "$manager" --sdk_root="$ANDROID_HOME" "build-tools;$v_sdk_build_tools"
+          fi
+          test -x "$apksigner"
+      - name: Download and validate unsigned APK
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+        run: bash ci/fetch-apk.sh "$RUNNER_TEMP/unsigned.apk"
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: bash ci/sign-apk.sh "$RUNNER_TEMP/unsigned.apk" "build/out/signed.apk"
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-apk-${{ github.run_number }}
+          path: |
+            build/out/signed.apk
+            build/out/SHA256SUMS
+            build/out/SIGNING_CERT.txt
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7

@@ -25,6 +25,20 @@
 
 这把固定密钥只保证后续产物签名身份一致。以前由每次自动 debug key 签名的测试包无法直接升级到新的固定签名包，需要卸载旧包一次，这会删除应用设置。请离线备份 keystore 和密码。丢失签名密钥后将无法用同一身份更新已安装应用。正式分发前还应核对依赖和 Qualcomm SDK 的分发条件。
 
+## 手动签名 APK
+
+工作流 **Sign APK** 只负责签名，不构建应用，也不运行下载的 APK。它只支持在 Actions 页面通过 **Run workflow** 手动触发，唯一的输入 `apk_url` 是未签名 APK 的 HTTP/HTTPS 直链。链接必须能被 GitHub 托管的运行器直接访问，不需要登录；预签名链接的查询参数会原样使用。工作流不在日志中打印 URL，但手动触发的输入仍会记录在 Actions 运行信息里，请勿使用长期有效、含高权限凭据的链接。
+
+运行前请在 Actions Secrets 中配置与固定签名构建相同的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_PASSWORD`，并可继续用 Actions 变量 `ANDROID_SIGNING_CERT_SHA256` 固定期望证书的 SHA-256。下载步骤不接收这些 Secret；只有校验通过的未签名 APK 才进入独立步骤使用签名密钥。重定向也仅允许 HTTP/HTTPS。
+
+打开 **Actions → Sign APK → Run workflow**，填写 `apk_url` 后运行。工作流会下载 APK（最大 2 GiB）、检查 ZIP 完整性和 `AndroidManifest.xml`、拒绝已能通过 `apksigner verify` 的 APK，然后用仓库的固定密钥签名并核对 APK 的实际签名证书。成功后，在运行页 **Artifacts** 下载 `signed-apk-<运行编号>`，其中包含：
+
+- `signed.apk`：已签名并校验的 APK，未做 zipalign、重打包或其他修改。
+- `SHA256SUMS`：`signed.apk` 的 SHA-256，可用于核对下载文件。
+- `SIGNING_CERT.txt`：本次签名证书的 SHA-256，应与 Actions 变量中的指纹一致。
+
+产物保留 7 天。要覆盖安装设备上的已有应用，该应用必须与这里的固定签名密钥匹配且包名相同；签名身份不同的旧版需要先卸载，应用数据也会一并删除。一次运行只处理一个 APK 文件，不支持同时提交多个 split APK。
+
 ## 使用
 
 - **本地** 可通过系统选择器打开单个视频，或点「播放目录」并授权访问文件夹。
