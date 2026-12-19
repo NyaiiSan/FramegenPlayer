@@ -95,7 +95,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
             if (!fromUser)
                 return
-            player.timePos = progress.toDouble() / SEEK_BAR_PRECISION
+            player.timePos = seekTarget(progress.toDouble() / SEEK_BAR_PRECISION,
+                psc.duration / 1000.0)
             // Note: don't call updatePlaybackPos() here either
         }
 
@@ -2002,7 +2003,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             player.paused = false
         }
         override fun onSeekTo(pos: Long) {
-            player.timePos = (pos / 1000.0)
+            player.timePos = seekTarget(pos / 1000.0, psc.duration / 1000.0)
         }
         override fun onSkipToNext() = playlistNext()
         override fun onSkipToPrevious() = playlistPrev()
@@ -2250,11 +2251,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                         player.paused = true
                 }
 
-                val newPosExact = (initialSeek + diff).coerceIn(0f, duration)
+                val newPosExact = seekTarget((initialSeek + diff).toDouble(), duration.toDouble())
                 val newPos = newPosExact.roundToInt()
                 val newDiff = (newPosExact - initialSeek).roundToInt()
                 if (smoothSeekGesture) {
-                    player.timePos = newPosExact.toDouble() // (exact seek)
+                    player.timePos = newPosExact // (exact seek)
                 } else {
                     // seek faster than assigning to timePos but less precise
                     MPVLib.command(arrayOf("seek", "$newPosExact", "absolute+keyframes"))
@@ -2313,7 +2314,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             PropertyChange.SeekFixed -> {
                 if (kotlin.math.abs(diff) == 1f) tapAnchor = player.timePos ?: psc.positionSec.toDouble()
                 val steps = diff.toInt()
-                val target = gestures.series.position(tapAnchor, steps, psc.duration / 1000.0)
+                val target = seekTarget(gestures.series.position(tapAnchor, steps,
+                    psc.duration / 1000.0), psc.duration / 1000.0)
                 MPVLib.command(arrayOf("seek", target.toString(), "absolute+exact"))
                 val sign = if (steps > 0) "+" else ""
                 gestureTextView.text = "$sign${steps * 10} 秒   ·   ${Utils.prettyTime(target.toInt())}"

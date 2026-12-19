@@ -62,10 +62,20 @@ internal class TapSeries {
         return action
     }
 
-    fun position(anchor: Double, steps: Int, duration: Double): Double {
-        val target = (anchor + 10.0 * steps).coerceAtLeast(0.0)
-        return if (duration > 0) target.coerceAtMost(duration) else target
-    }
+    fun position(anchor: Double, steps: Int, duration: Double): Double =
+        seekTarget(anchor + 10.0 * steps, duration)
+}
+
+/**
+ * A precise seek to (or past) the container duration leaves mpv without a video frame to
+ * display, so it reports EOF at once and a loaded playlist immediately starts the next
+ * episode. Stop just short of the end and let the last second play out normally.
+ */
+internal const val SEEK_END_MARGIN = 1.0
+
+internal fun seekTarget(position: Double, duration: Double): Double {
+    val limit = if (duration > 0) maxOf(0.0, duration - SEEK_END_MARGIN) else Double.MAX_VALUE
+    return position.coerceIn(0.0, limit)
 }
 
 internal class FrameMeter {

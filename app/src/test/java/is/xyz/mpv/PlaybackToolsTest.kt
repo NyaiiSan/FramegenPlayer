@@ -57,7 +57,18 @@ class PlaybackToolsTest {
             assertNull(taps.finish())
         }
         assertEquals(0.0, taps.position(4.0, -1, 35.0), 0.0)
-        assertEquals(35.0, taps.position(30.0, 2, 35.0), 0.0)
+        // A seek must not land exactly on the end of the file: that makes mpv hit
+        // EOF at once and advance to the next playlist entry.
+        assertEquals(34.0, taps.position(30.0, 2, 35.0), 0.0)
+    }
+
+    @Test fun seekingNeverReachesTheContainerEnd() {
+        assertEquals(0.0, seekTarget(-5.0, 35.0), 0.0)
+        assertEquals(10.0, seekTarget(10.0, 35.0), 0.0)
+        assertEquals(34.0, seekTarget(35.0, 35.0), 0.0)
+        assertEquals(34.0, seekTarget(100.0, 35.0), 0.0)
+        assertEquals(0.0, seekTarget(10.0, 0.5), 0.0)
+        assertEquals(10.0, seekTarget(10.0, 0.0), 0.0)
     }
 
     @Test fun interruptedSeriesDoesNotLeavePendingPauseOrSeek() {
