@@ -46,6 +46,9 @@
 #include "filters/filter_internal.h"
 #include "filters/user_filters.h"
 #include "video/mp_image.h"
+#include "video/mp_image_pool.h"
+#include "video/fmt-conversion.h"
+#include "fg_input.h"
 #include "video/img_format.h"
 #include "options/m_option.h"
 #include "framegen.h"
@@ -2197,6 +2200,9 @@ struct priv {
     struct lsfg_video service;
     struct mp_image *generated[3];
     enum anvil_state state;
+    struct mp_image_pool *input_pool;
+    SwsContext *input_sws;
+    bool input_failed;
     int frame_count;
     int log_interval;  // 30=default (1/s), change to 1 for full-frame paper bench
 
@@ -3093,6 +3099,37 @@ static void expand_midpoint(struct priv *p, struct mp_image *mid)
     p->count = p->mult - 1;
 }
 
+// Replace the owned frame only after a complete conversion. Both the original
+// and synthetic frames must use one output format throughout interpolation.
+static bool prepare_input(struct priv *p, struct mp_frame *frame)
+{
+    struct mp_image *src = frame->data;
+    enum AVPixelFormat fmt = imgfmt2pixfmt(src->imgfmt);
+    if (!fg_input_valid(fmt, src->w, src->planes, src->stride))
+        return false;
+    if (src->imgfmt == IMGFMT_420P)
+        return true;
+
+    struct mp_image *dst = mp_image_pool_get(p->input_pool, IMGFMT_420P, src->w, src->h);
+    if (!dst)
+        return false;
+    if (!fg_convert_420(&p->input_sws, fmt, src->w, src->h,
+                        src->params.repr.levels == PL_COLOR_LEVELS_FULL,
+                        src->planes, src->stride, dst->planes, dst->stride)) {
+        mp_image_unrefp(&dst);
+        return false;
+    }
+
+    // Preserve timestamps, crop, colorimetry and FFmpeg motion vector side data,
+    // but never overwrite the 8-bit destination's sample packing with P010/10-bit.
+    struct pl_bit_encoding bits = dst->params.repr.bits;
+    mp_image_copy_attributes(dst, src);
+    dst->params.repr.bits = bits;
+    mp_frame_unref(frame);
+    *frame = MAKE_FRAME(MP_FRAME_VIDEO, dst);
+    return true;
+}
+
 static void f_process(struct mp_filter *f)
 {
     struct priv *p = f->priv;
@@ -3143,16 +3180,25 @@ static void f_process(struct mp_filter *f)
     p->frame_count++;
     int W = mpi->w, H = mpi->h;
     bool size_ok = (W == 1920 && H == 1080) || (p->lsfg && W == 1280 && H == 720);
-    if (atomic_load(&fg_stats.fast) || !size_ok || mpi->imgfmt != IMGFMT_420P || mpi->nominal_fps > 31 ||
-        (mpi->fields & MP_IMGFIELD_INTERLACED) ||
-        mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
-        mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
-        mpi->stride[0] < W || mpi->stride[1] < W / 2 || mpi->stride[2] < W / 2) {
+    bool hdr = mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
+               mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
+               mpi->params.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION ||
+               mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_PQ ||
+               mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_HLG;
+    bool bypass = atomic_load(&fg_stats.fast) || !size_ok || mpi->nominal_fps > 31 ||
+                  (mpi->fields & MP_IMGFIELD_INTERLACED) || hdr || p->input_failed;
+    if (!bypass && !prepare_input(p, &frame)) {
+        p->input_failed = true;
+        MP_WARN(f, "FrameGen: input conversion failed (%s)\n", mp_imgfmt_to_name(mpi->imgfmt));
+        bypass = true;
+    }
+    if (bypass) {
         mp_image_unrefp(&p->prev);
         lsfg_discontinuity(&p->service);
         mp_pin_in_write(f->ppins[1], frame);
         return;
     }
+    mpi = frame.data;
     bool pair = p->prev && p->prev->w == W && p->prev->h == H &&
         mpi->pts != MP_NOPTS_VALUE && p->prev->pts != MP_NOPTS_VALUE &&
         mpi->pts > p->prev->pts && mpi->pts - p->prev->pts <= 0.1 &&
@@ -3332,6 +3378,7 @@ static void f_destroy(struct mp_filter *f)
     mp_frame_unref(&p->stored_curr);
     clear_outputs(p);
     lsfg_release(&p->service);
+    sws_freeContext(p->input_sws);
     free_workspace(p);
     vk_cleanup(&p->vk);
     qnn_cleanup(&p->qnn);
@@ -3359,6 +3406,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
 
     struct priv *p = f->priv;
     const struct fg_opts *opts = options;
+    p->input_pool = mp_image_pool_new(f);
     p->mult = opts->mult;
     p->lsfg = opts->lsfg;
     p->gpu = opts->gpu;

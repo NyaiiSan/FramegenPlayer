@@ -151,6 +151,9 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         super.surfaceDestroyed(holder)
     }
 
+    val normalDecoder get() = if (PreferenceManager.getDefaultSharedPreferences(context)
+        .getBoolean("hardware_decoding", true)) "mediacodec" else "no"
+
     override fun initOptions() {
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
 
@@ -160,8 +163,8 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         // vo: mpv renders via GLES. ANVIL uses Vulkan compute independently.
         setVo("gpu-next")
 
-        // hwdec: force software decode for MV extraction via export_mvs
-        val hwdec = "no"
+        // Avoid starting MediaCodec only to reopen the same stream for frame generation.
+        val hwdec = if (FrameGen.multiplier(context) > 1) "no" else normalDecoder
         // Enable MV export from FFmpeg decoder
         MPVLib.setOptionString("vd-lavc-o", "flags2=+export_mvs")
         // MPVActivity enables the filter after inspecting decoded video parameters.

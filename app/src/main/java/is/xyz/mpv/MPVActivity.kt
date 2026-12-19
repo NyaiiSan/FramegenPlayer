@@ -347,6 +347,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             return
         }
 
+        vfiDecoder.preferred = if (intent.getByteExtra("decode_mode", 0) == 2.toByte()) "no"
+            else player.normalDecoder
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
         MPVLib.setPropertyBoolean("framegen-fast", false)
@@ -599,7 +601,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         restartStats()
 
         activityIsForeground = true
-        if (playbackHasStarted) updateVfi()
+        if (playbackHasStarted) {
+            if (pendingFileReset) resetFileState()
+            updateVfi()
+        }
         // stop background service with a delay
         stopServiceHandler.removeCallbacks(stopServiceRunnable)
         stopServiceHandler.postDelayed(stopServiceRunnable, 1000L)
@@ -1345,7 +1350,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         with (playerDialog()) {
             setTitle("选择视频解码方式")
             setSingleChoiceItems(items.map { it.first }.toTypedArray(), selectedIndex ) { dialog, idx ->
-                MPVLib.setPropertyString("hwdec", items[idx].second)
+                val decoder = items[idx].second
+                vfiDecoder.choose(decoder, FrameGen.multiplier(this@MPVActivity) > 1)
+                if (decoder != "no") setVfi(1, null)
+                MPVLib.setPropertyString("hwdec", decoder)
+                updateVfi()
                 dialog.dismiss()
             }
             setOnDismissListener { restore() }
@@ -1368,6 +1377,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var failedMode: FrameGenBackend? = null
     private var seenLsfgHardware: FrameGenHardware? = null
     private var generating = false
+    @Volatile private var pendingFileReset = false
+    private val vfiDecoder = FrameGenDecoder()
+    private var inputInfo = ""
     private var vfiReason = "等待视频信息"
 
     private val anvilLog = object : MPVLib.LogObserver {
@@ -1377,6 +1389,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             eventUiHandler.post {
                 if (isDestroyed || isFinishing || activeMult == 1) return@post
                 when {
+                    text.contains("FrameGen: input conversion failed") -> {
+                        vfiDecoder.fail("像素格式转换失败，已恢复原始画面")
+                        updateVfi()
+                    }
                     activeLsfg && text.contains(if (activeGpu) "LSFG Vulkan: unavailable" else "LSFG Tier 2: unavailable") -> {
                         val reason = if (activeGpu) "LSFG GPU 不可用，请检查 DLL 着色器和 Vulkan 支持" else "LSFG NPU 不可用"
                         lsfgFailed = true
@@ -1419,22 +1435,31 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             failedMode = backend
             anvilFailed = false
         }
-        vfiReason = when {
+        val engineError = when {
             Elite.available(this) == null -> "此安装包未适配本机"
             !requestedGpu && !anvilInstalled -> "缺少适配本机的 NPU 补帧资源"
             requestedGpu && anvilFailed -> "GPU 补帧启动失败，已按原帧率播放"
             !lsfg && !requestedGpu && anvilFailed -> "NPU 补帧启动失败，已按原帧率播放"
-            !(w == 1920 && h == 1080 || lsfg && w == 1280 && h == 720) ->
-                if (lsfg) "当前仅支持 1280 × 720 和 1920 × 1080 的视频" else "当前仅支持 1920 × 1080 的视频"
-            MPVLib.getPropertyString("video-params/pixelformat") != "yuv420p" ->
-                if (player.hwdecActive != "no") "请切换到软件解码后再试" else "当前视频的色彩格式不支持补帧"
-            MPVLib.getPropertyString("video-params/gamma") in setOf("pq", "hlg") -> "HDR 按原帧率播放"
-            fps > 31.0 -> "高帧率视频按原帧率播放"
-            else -> ""
+            else -> null
         }
-        val mult = if (vfiReason.isEmpty()) FrameGen.multiplier(this) else 1
+        val requested = FrameGen.multiplier(this)
+        val input = FrameGenInput(w, h, fps,
+            MPVLib.getPropertyString("video-params/pixelformat"),
+            MPVLib.getPropertyString("video-params/gamma"),
+            MPVLib.getPropertyString("video-params/colormatrix"),
+            MPVLib.getPropertyBoolean("video-frame-info/interlaced") == true)
+        val option = MPVLib.getPropertyString("hwdec") ?: player.hwdecActive
+        val plan = vfiDecoder.plan(input, requested > 1, lsfg, option, player.hwdecActive != "no", engineError)
+        vfiReason = plan.reason
+        val mult = if (plan.reason.isEmpty()) requested else 1
+        inputInfo = when {
+            mult > 1 && input.tenBit -> "10-bit SDR → 8-bit 抖动转换"
+            mult > 1 && input.pixel != "yuv420p" -> "${input.pixel} → YUV420P"
+            else -> input.format.orEmpty()
+        }
         setVfi(mult, backend.takeIf { mult > 1 })
         player.targetFps = FrameGenRouting.requestedHz(fps, mult)
+        plan.switchTo?.let { MPVLib.setPropertyString("hwdec", it) }
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
@@ -1453,7 +1478,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         binding.toggleVfiBtn.apply {
             isEnabled = true
             text = when {
-                unavailable -> "补帧不可用"
+                unavailable -> when {
+                    vfiReason.startsWith("HDR") -> "HDR 原帧"
+                    vfiReason.startsWith("分辨率") -> "尺寸受限"
+                    vfiReason.startsWith("片源帧率") -> "高帧率"
+                    vfiReason.startsWith("隔行") -> "隔行视频"
+                    vfiReason.contains("格式") -> "格式受限"
+                    vfiReason.startsWith("正在") || vfiReason.startsWith("等待") -> "补帧准备"
+                    vfiReason.startsWith("已选择") -> "硬解原帧"
+                    else -> "补帧异常"
+                }
                 activeMult == 1 -> "补帧 关"
                 !generating -> "补帧 $activeMult×…"
                 else -> "补帧 $activeMult×"
@@ -1491,11 +1525,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val builder = playerDialog()
         val header = FrameRateHeaderBinding.inflate(LayoutInflater.from(builder.context))
         header.status.text = status
-        header.details.text = listOfNotNull(estimated?.let { "预计输出 $it 帧/秒" },
+        header.details.text = listOfNotNull(inputInfo.takeIf { it.isNotBlank() }, estimated?.let { "预计输出 $it 帧/秒" },
             refresh).joinToString(" · ")
         header.details.isVisible = header.details.text.isNotEmpty()
         builder.setCustomTitle(header.root)
             .setSingleChoiceItems(choices.toTypedArray(), FrameGen.multiplier(this) - 1) { d, index ->
+                vfiDecoder.retry()
+                anvilFailed = false
+                lsfgFailed = false
                 getDefaultSharedPreferences(this).edit().putInt(FrameGen.MULT, index + 1).apply()
                 updateVfi()
                 d.dismiss()
@@ -2049,18 +2086,25 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             updateMetadataDisplay()
     }
 
+    private fun resetFileState() {
+        pendingFileReset = false
+        gestures.cancel()
+        meter.reset()
+        vfiDecoder.retry()
+        inputInfo = ""
+        vfiReason = "等待视频信息"
+        anvilFailed = false
+        lsfgFailed = false
+        player.targetFps = 0f
+        setVfi(1, null)
+    }
+
     private fun eventUi(eventId: Int) {
         if (!activityIsForeground) return
         when (eventId) {
-            MpvEvent.MPV_EVENT_START_FILE -> {
-                gestures.cancel()
-                meter.reset()
-                anvilFailed = false
-                lsfgFailed = false
-                player.targetFps = 0f
-                setVfi(1, null)
-            }
-            MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED -> updateVfi()
+            MpvEvent.MPV_EVENT_START_FILE -> if (pendingFileReset) resetFileState()
+            MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED,
+            MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> updateVfi()
         }
     }
 
@@ -2139,6 +2183,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             finishWithResult(if (playbackHasStarted) RESULT_OK else RESULT_CANCELED)
 
         if (eventId == MpvEvent.MPV_EVENT_START_FILE) {
+            pendingFileReset = true
             for (c in onloadCommands)
                 MPVLib.command(c)
             if (this.statsLuaMode > 0 && !playbackHasStarted) {
