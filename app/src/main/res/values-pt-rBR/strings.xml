@@ -3,13 +3,10 @@
      them to be changed based on the locale and options. -->
 <resources>
     <!-- Simple strings. -->
-    <string name="mpv_activity">mpv</string>
     <string name="title_activity_settings">Configurações</string>
     <string name="dialog_ok">OK</string>
     <string name="dialog_cancel">Cancelar</string>
     <string name="dialog_save">Salvar</string>
-    <string name="dialog_yes">Sim</string>
-    <string name="dialog_no">Não</string>
     <string name="dialog_prev">Anterior</string>
     <string name="dialog_next">Próximo</string>
     <string name="track_audio">Áudio</string>
@@ -47,13 +44,10 @@
     <string name="sub_seek_button">Buscar por subtítulo</string>
     <string name="action_settings">Configurações</string>
     <string name="action_open_url">Abrir URL</string>
-    <string name="action_pick_file">Selecione o arquivo</string>
-    <string name="action_external_storage">armazenamento externo</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">Geral</string>
 
-    <string name="pref_default_file_manager_path_title">Localização Padrão do Gerenciador de Arquivos</string>
 
     <string name="pref_default_audio_language_title">Idioma padrão de áudio</string>
     <string name="pref_default_audio_language_message">Selecione o(s) idioma(s) de áudio a ser(em) selecionado(s) por padrão ao reproduzir um vídeo com múltiplos streams de áudio.\nOs contêineres normalmente usam códigos de duas ou três letras. Os valores múltiplos podem ser delimitados por vírgula.</string>
@@ -107,7 +101,6 @@
 
     <string name="pref_header_advanced">Avançado</string>
 
-    <string name="pref_version_info">Informações sobre a versão</string>
 
     <string name="pref_edit_mpv_conf">Editar mpv.conf</string>
     <string name="pref_edit_mpv_conf_message">Você pode editar diretamente a configuração do mpv aqui.</string>
@@ -121,7 +114,4 @@
     <string name="interpolation_switch">Ativar a Interpolação</string>
     <string name="interpolation_video_sync">Sync de vídeo</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">Nome</string>
-    <string name="nnf_permission_external_write_denied">Permissão de acesso ao sistema de arquivos negada</string>
 </resources>

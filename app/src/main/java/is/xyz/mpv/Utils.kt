@@ -1,16 +1,11 @@
 package `is`.xyz.mpv
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.res.AssetManager
-import android.content.res.Configuration
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Parcelable
-import android.os.storage.StorageManager
 import android.provider.Settings
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -20,7 +15,9 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import androidx.appcompat.app.AlertDialog
 import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
@@ -150,86 +147,6 @@ internal object Utils {
             Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
         } catch (e: Settings.SettingNotFoundException) {
             null
-        }
-    }
-
-    data class StoragePath(val path: File, val description: String)
-
-    @SuppressLint("NewApi")
-    fun getStorageVolumes(context: Context): List<StoragePath> {
-        val list = mutableListOf<StoragePath>()
-        assert(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
-
-        val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
-
-        val candidates = mutableListOf<String>()
-        // check all media dirs, there's usually one on each storage volume
-        context.externalMediaDirs.forEach {
-            if (it != null)
-                candidates.add(it.absolutePath)
-        }
-        // go on a journey to find other mounts Google doesn't want us to find
-        File("/proc/mounts").forEachLine { line ->
-            val path = line.split(' ')[1]
-            if (path.startsWith("/proc") || path.startsWith("/sys") ||
-                path.startsWith("/dev") || path.startsWith("/apex")
-            )
-                return@forEachLine
-            candidates.add(path)
-        }
-
-        val wrapGetStorageVolume = { it: File ->
-            try {
-                storageManager.getStorageVolume(it)
-            } catch (e: SecurityException) { null }
-        }
-
-        for (path in candidates) {
-            var root = File(path)
-            val vol = wrapGetStorageVolume(root) ?: continue
-            if (vol.state != Environment.MEDIA_MOUNTED && vol.state != Environment.MEDIA_MOUNTED_READ_ONLY)
-                continue
-
-            // find the actual root path of that volume
-            while (true) {
-                val parent = root.parentFile
-                if (parent == null || wrapGetStorageVolume(parent) != vol)
-                    break
-                root = parent
-            }
-
-            if (!list.any { it.path == root })
-                list.add(StoragePath(root, vol.getDescription(context)))
-        }
-        return list
-    }
-
-    fun viewGroupMove(from: ViewGroup, id: Int, to: ViewGroup, toIndex: Int) {
-        val view: View? = (0 until from.childCount)
-                .map { from.getChildAt(it) }.firstOrNull { it.id == id }
-        if (view == null)
-            error("$from does not have child with id=$id")
-        from.removeView(view)
-        to.addView(view, if (toIndex >= 0) toIndex else (to.childCount + 1 + toIndex))
-    }
-
-    fun viewGroupReorder(group: ViewGroup, idOrder: Array<Int>) {
-        val m = mutableMapOf<Int, View>()
-        for (i in 0 until group.childCount) {
-            val c = group.getChildAt(i)
-            m[c.id] = c
-        }
-        group.removeAllViews()
-        // Re-add children in specified order and unhide
-        for (id in idOrder) {
-            val c = m.remove(id) ?: error("$group did not have child with id=$id")
-            c.visibility = View.VISIBLE
-            group.addView(c)
-        }
-        // Keep unspecified children but hide them
-        for (c in m.values) {
-            c.visibility = View.GONE
-            group.addView(c)
         }
     }
 
@@ -432,8 +349,9 @@ internal object Utils {
         }
     }
 
-    class OpenUrlDialog(context: Context, val builder: AlertDialog.Builder = AlertDialog.Builder(context)) {
-        private val editText = EditText(builder.context)
+    class OpenUrlDialog(val builder: MaterialAlertDialogBuilder) {
+        private val context = builder.context
+        private val editText = TextInputEditText(context)
         private lateinit var dialog: AlertDialog
 
         init {
@@ -454,7 +372,13 @@ internal object Utils {
 
             builder.apply {
                 setTitle(R.string.action_open_url)
-                setView(editText)
+                setView(TextInputLayout(context).apply {
+                    val inset = convertDp(context, 24f)
+                    setPadding(inset, inset / 2, inset, 0)
+                    hint = "URL"
+                    boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                    addView(editText)
+                })
             }
         }
 
@@ -486,14 +410,6 @@ internal object Utils {
     }
 
     /**
-     * Helper method to determine if the device has an extra-large screen. For
-     * example, 10" tablets are extra-large.
-     */
-    fun isXLargeTablet(context: Context): Boolean {
-        return context.resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK >= Configuration.SCREENLAYOUT_SIZE_XLARGE
-    }
-
-    /**
      * Sets the inset listener for the given view so that system bars are simply avoided by padding.
      * Note that this will modify the view's padding and probably leave ugly empty space at the top
      * (if using an action bar).
@@ -518,36 +434,6 @@ internal object Utils {
     }
 
     private const val TAG = "mpv"
-
-    // This is used to filter files in the file picker, so it contains just about everything
-    // FFmpeg/mpv could possibly read
-    val MEDIA_EXTENSIONS = setOf(
-            /* Playlist */
-            "cue", "m3u", "m3u8", "pls", "vlc",
-
-            /* Audio */
-            "3ga", "3ga2", "a52", "aac", "ac3", "ac4", "adt", "adts", "aif", "aifc", "aiff", "alac",
-            "amr", "ape", "au", "awb", "dsf", "dts", "dts-hd", "dtshd", "eac3", "f4a", "flac",
-            "lc3", "lpcm", "m1a", "m2a", "m4a", "mka", "mlp", "mp+", "mp1", "mp2", "mp3",
-            "mpa", "mpc", "mpga", "mpp", "oga", "ogg", "opus", "pcm", "qoa", "ra", "ram", "rax",
-            "shn", "snd", "spx", "tak", "thd", "thd+ac3", "true-hd", "truehd", "tta", "wav", "weba",
-            "wma", "wv", "wvp",
-
-            /* Video / Container */
-            "264", "265", "266", "3g2", "3ga", "3gp", "3gp2", "3gpp", "3gpp2", "amr", "asf",
-            "asx", "av1", "avc", "avf", "avi", "bdm", "bdmv", "clpi", "cpi", "divx", "dv", "evo",
-            "evob", "f4v", "flc", "fli", "flic", "flv", "gxf", "h264", "h265", "h266", "hdmov",
-            "hdv", "hevc", "lrv", "m1u", "m1v", "m2t", "m2ts", "m2v", "m4u", "m4v", "mk3d", "mkv",
-            "mj2", "mov", "mp2", "mp2v", "mp4", "mp4v", "mpe", "mpeg", "mpeg2", "mpeg4", "mpg",
-            "mpg4", "mpl", "mpv", "mpv2", "mts", "mtv", "mxf", "mxu", "nsv", "nut", "ogg", "ogm",
-            "ogv", "ogx", "qt", "qtvr", "rm", "rmj", "rmm", "rms", "rmvb", "rmx", "rv", "rvx",
-            "sdp", "tod", "trp", "ts", "tsa", "tsv", "tts", "vc1", "vfw", "vob", "vro", "vvc",
-            "webm", "wm", "wmv", "wmx", "x264", "x265", "xvid", "y4m", "yuv",
-
-            /* Picture */
-            "apng", "avif", "bmp", "exr", "gif", "heic", "heif", "j2c", "j2k", "jfif", "jp2", "jpc",
-            "jpe", "jpeg", "jpg", "jpg2", "png", "qoi", "tga", "tif", "tiff", "webp",
-    )
 
     // cf. AndroidManifest.xml and MPVActivity.resolveUri()
     val PROTOCOLS = setOf(

@@ -17,14 +17,15 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Portable archive. Keystore keys and Android URI grants never leave the device. */
-internal class LibraryBackup(val favorites: List<Share>, val history: DirectoryRecord?) {
+internal class LibraryBackup(val favorites: List<Share>, val history: List<DirectoryRecord>) {
     init {
         require(favorites.size <= 4096 && favorites.map { it.id }.distinct().size == favorites.size)
         for (share in favorites) {
             require(UUID.fromString(share.id).toString() == share.id)
             validateRemote(share.smb, share.url, share.path)
         }
-        history?.let { record ->
+        require(history.size <= HistoryEntry.LIMIT)
+        history.forEach { record ->
             val origin = record.origin
             if (origin.type == DirectoryType.LOCAL) {
                 require(origin.address.startsWith("content://") && record.videos.all { it.documentId.isNotEmpty() })
@@ -43,8 +44,8 @@ internal class LibraryBackup(val favorites: List<Share>, val history: DirectoryR
                 out.writeUTF(it.id)
                 FavoriteCodec.writeTo(out, it)
             }
-            out.writeBoolean(history != null)
-            history?.writeTo(out)
+            out.writeInt(history.size)
+            history.forEach { it.writeTo(out) }
         }
         require(bytes.size() <= MAX_SIZE - magic.size - SALT_SIZE - 28)
         val salt = ByteArray(SALT_SIZE).also { SecureRandom().nextBytes(it) }
@@ -54,7 +55,8 @@ internal class LibraryBackup(val favorites: List<Share>, val history: DirectoryR
     companion object {
         private const val MAX_SIZE = 16 * 1024 * 1024
         private const val SALT_SIZE = 16
-        private const val VERSION = "FrameGenBackup-v1"
+        private const val LEGACY = "FrameGenBackup-v1"
+        private const val VERSION = "FrameGenBackup-v2"
         private val magic = VERSION.toByteArray()
 
         private fun validateRemote(smb: Boolean, url: String, path: List<String>) {
@@ -77,7 +79,8 @@ internal class LibraryBackup(val favorites: List<Share>, val history: DirectoryR
 
         fun decode(stream: InputStream, password: CharArray): LibraryBackup {
             val source = DataInputStream(stream)
-            require(ByteArray(magic.size).also { source.readFully(it) }.contentEquals(magic))
+            val version = ByteArray(magic.size).also { source.readFully(it) }.decodeToString()
+            require(version == VERSION || version == LEGACY)
             val salt = ByteArray(SALT_SIZE).also { source.readFully(it) }
             val encrypted = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -87,12 +90,14 @@ internal class LibraryBackup(val favorites: List<Share>, val history: DirectoryR
                 require(encrypted.size() + count <= MAX_SIZE - magic.size - SALT_SIZE)
                 encrypted.write(buffer, 0, count)
             }
-            val plain = SealedBytes.decrypt(encrypted.toByteArray(), VERSION, key(password, salt))
+            val plain = SealedBytes.decrypt(encrypted.toByteArray(), version, key(password, salt))
             return DataInputStream(ByteArrayInputStream(plain)).use { input ->
                 val count = input.readInt()
                 require(count in 0..4096)
                 val shares = List(count) { FavoriteCodec.readFrom(input, input.readUTF()) }
-                val history = if (input.readBoolean()) DirectoryRecord.readFrom(input) else null
+                val size = if (version == LEGACY) input.readUnsignedByte() else input.readInt()
+                require(size in 0..HistoryEntry.LIMIT)
+                val history = List(size) { DirectoryRecord.readFrom(input) }
                 require(input.available() == 0)
                 LibraryBackup(shares, history)
             }

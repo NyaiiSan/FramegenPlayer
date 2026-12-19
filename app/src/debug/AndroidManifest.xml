@@ -4,11 +4,11 @@
             android:name=".IntentTestActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize"
-            android:theme="@style/FilePickerTheme" />
+            android:theme="@style/FrameGenSettings" />
         <activity
             android:name=".CodecInfoActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize"
-            android:theme="@style/FilePickerTheme" />
+            android:theme="@style/FrameGenSettings" />
     </application>
 </manifest>

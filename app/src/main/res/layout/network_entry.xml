@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:gravity="center_vertical" android:minHeight="52dp"
+    android:paddingVertical="8dp" android:paddingHorizontal="12dp">
+    <ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp"
+        app:tint="?attr/colorPrimary" android:importantForAccessibility="no"/>
+    <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:layout_marginStart="16dp"
+        android:maxLines="2" android:ellipsize="end" android:textAppearance="?attr/textAppearanceBodyLarge"/>
+</LinearLayout>

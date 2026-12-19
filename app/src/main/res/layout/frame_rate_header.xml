@@ -4,7 +4,7 @@
     android:orientation="vertical" android:paddingHorizontal="24dp"
     android:paddingTop="18dp" android:paddingBottom="8dp">
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textAppearance="@style/TextAppearance.AppCompat.Title" android:text="视频补帧"/>
+        android:textAppearance="?attr/textAppearanceTitleLarge" android:text="视频补帧"/>
     <TextView android:id="@+id/status"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="6dp" android:textSize="15sp"/>

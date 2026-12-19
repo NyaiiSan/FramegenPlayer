@@ -27,7 +27,30 @@ internal data class DirectoryOrigin(
     fun matches(share: Share) = type != DirectoryType.LOCAL && share.id == favorite &&
         share.smb == (type == DirectoryType.SMB) && share.url == address
 
+    fun sameDirectory(other: DirectoryOrigin) = type == other.type &&
+        address.trimEnd('/') == other.address.trimEnd('/') && path == other.path
+
+    fun writeTo(out: DataOutputStream) {
+        out.writeUTF(type.name)
+        out.writeUTF(address)
+        out.writeUTF(title)
+        out.writeUTF(favorite)
+        out.writeBoolean(login)
+        out.writeInt(path.size)
+        path.forEach(out::writeUTF)
+    }
+
     companion object {
+        fun readFrom(input: DataInputStream): DirectoryOrigin {
+            val type = DirectoryType.valueOf(input.readUTF())
+            val url = input.readUTF()
+            val title = input.readUTF()
+            val favorite = input.readUTF()
+            val login = input.readBoolean()
+            val path = List(input.readInt().also { require(it in 0..4096 && it <= input.available() / 2) }) { input.readUTF() }
+            return DirectoryOrigin(type, url, title, path, favorite, login)
+        }
+
         fun network(share: Share, path: List<String>) = DirectoryOrigin(
             if (share.smb) DirectoryType.SMB else DirectoryType.DAV, share.url,
             path.lastOrNull() ?: share.title, path, share.id,
@@ -43,7 +66,7 @@ internal data class DirectoryRecord(
 ) {
     init { require(index in videos.indices) }
 
-    // A separate cursor avoids rewriting an entire season on each episode change.
+    // Only used to migrate the separate episode cursor from the single-directory format.
     fun withCursor(cursor: String?): DirectoryRecord {
         val pos = cursor?.substringAfter(':')?.toIntOrNull() ?: return this
         return if (cursor.substringBefore(':') == id && pos in videos.indices) copy(index = pos) else this
@@ -59,15 +82,7 @@ internal data class DirectoryRecord(
         out.writeByte(1)
         out.writeUTF(id)
         out.writeInt(index)
-        with(origin) {
-            out.writeUTF(type.name)
-            out.writeUTF(address)
-            out.writeUTF(title)
-            out.writeUTF(favorite)
-            out.writeBoolean(login)
-            out.writeInt(path.size)
-            path.forEach(out::writeUTF)
-        }
+        origin.writeTo(out)
         out.writeInt(videos.size)
         videos.forEach { out.writeUTF(it.name); out.writeUTF(it.documentId) }
     }
@@ -90,14 +105,59 @@ internal data class DirectoryRecord(
             require(input.readUnsignedByte() == 1)
             val id = input.readUTF()
             val index = input.readInt()
-            val type = DirectoryType.valueOf(input.readUTF())
-            val url = input.readUTF()
-            val title = input.readUTF()
-            val favorite = input.readUTF()
-            val login = input.readBoolean()
-            val path = List(input.readInt().also { require(it in 0..4096 && it <= input.available() / 2) }) { input.readUTF() }
+            val origin = DirectoryOrigin.readFrom(input)
             val videos = List(input.readInt().also { require(it in 1..input.available() / 4) }) { VideoRef(input.readUTF(), input.readUTF()) }
-            return DirectoryRecord(DirectoryOrigin(type, url, title, path, favorite, login), videos, index, id)
+            return DirectoryRecord(origin, videos, index, id)
+        }
+    }
+}
+
+// Only this small index is needed to display the home screen and advance episodes.
+internal data class HistoryEntry(
+    val id: String, val origin: DirectoryOrigin, val index: Int, val count: Int, val name: String
+) {
+    init { require(index in 0 until count && UUID.fromString(id).toString() == id) }
+
+    constructor(record: DirectoryRecord) : this(record.id, record.origin, record.index,
+        record.videos.size, record.videos[record.index].name)
+
+    companion object {
+        const val LIMIT = 20
+
+        fun merge(recent: List<HistoryEntry>, existing: List<HistoryEntry>): List<HistoryEntry> {
+            val result = mutableListOf<HistoryEntry>()
+            for (entry in recent + existing) {
+                if (result.none { it.origin.sameDirectory(entry.origin) }) result += entry
+                if (result.size == LIMIT) break
+            }
+            return result
+        }
+
+        fun encode(entries: List<HistoryEntry>, key: SecretKey): ByteArray {
+            val bytes = ByteArrayOutputStream()
+            DataOutputStream(bytes).use { out ->
+                out.writeByte(1)
+                out.writeInt(entries.size)
+                entries.forEach {
+                    out.writeUTF(it.id)
+                    it.origin.writeTo(out)
+                    out.writeInt(it.index)
+                    out.writeInt(it.count)
+                    out.writeUTF(it.name)
+                }
+            }
+            return SealedBytes.encrypt(bytes.toByteArray(), "history-index", key)
+        }
+
+        fun decode(bytes: ByteArray, key: SecretKey): List<HistoryEntry> {
+            val plain = SealedBytes.decrypt(bytes, "history-index", key)
+            return DataInputStream(ByteArrayInputStream(plain)).use { input ->
+                require(input.readUnsignedByte() == 1)
+                List(input.readInt().also { require(it in 0..LIMIT) }) {
+                    HistoryEntry(input.readUTF(), DirectoryOrigin.readFrom(input),
+                        input.readInt(), input.readInt(), input.readUTF())
+                }
+            }
         }
     }
 }
@@ -105,53 +165,90 @@ internal data class DirectoryRecord(
 internal object DirectoryHistory {
     private const val LIST = "00000000-0000-0000-0000-000000000001"
     private const val CURSOR = "00000000-0000-0000-0000-000000000002"
+    private const val INDEX = "00000000-0000-0000-0000-000000000003"
     private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private val worker = Executors.newSingleThreadExecutor()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private fun files(app: Context) = SecureFiles(app, "directory-history")
-    private fun readList(files: SecureFiles) = files.read(LIST, DirectoryRecord::decode)
-    private fun DirectoryRecord.localTree() = origin.takeIf { it.type == DirectoryType.LOCAL }
-        ?.let { Uri.parse(it.address) }
+    private fun DirectoryOrigin.localTree() = takeIf { type == DirectoryType.LOCAL }?.let { Uri.parse(address) }
 
-    fun read(app: Context, done: (Result<DirectoryRecord?>) -> Unit) {
+    private fun entries(files: SecureFiles): List<HistoryEntry> {
+        val ids = files.ids()
+        if (INDEX in ids) return files.read(INDEX, HistoryEntry::decode)
+        if (LIST !in ids) return emptyList()
+        // Migrate the old single playlist only after its most recent cursor is applied.
+        val cursor = if (CURSOR !in ids) null else runCatching {
+            files.read(CURSOR) { bytes, key -> SealedBytes.decrypt(bytes, "cursor", key).decodeToString() }
+        }.getOrNull()
+        val old = files.read(LIST, DirectoryRecord::decode).withCursor(cursor)
+        val migrated = listOf(HistoryEntry(old))
+        files.write(old.id, old::encode)
+        files.write(INDEX) { HistoryEntry.encode(migrated, it) }
+        files.delete(LIST)
+        files.delete(CURSOR)
+        return migrated
+    }
+
+    private fun load(files: SecureFiles, entry: HistoryEntry) =
+        files.read(entry.id, DirectoryRecord::decode).copy(index = entry.index)
+
+    private fun <T> read(app: Context, done: (Result<T>) -> Unit, block: (SecureFiles) -> T) {
         worker.execute {
-            val result = runCatching {
-                val files = files(app)
-                if (LIST !in files.ids()) return@runCatching null
-                val record = readList(files)
-                val cursor = runCatching { files.read(CURSOR) { bytes, key ->
-                    SealedBytes.decrypt(bytes, "cursor", key).decodeToString()
-                } }.getOrNull()
-                record.withCursor(cursor)
-            }
+            val result = runCatching { block(files(app)) }
             main.post { done(result) }
         }
     }
+
+    fun list(app: Context, done: (Result<List<HistoryEntry>>) -> Unit) = read(app, done, ::entries)
+
+    fun open(app: Context, entry: HistoryEntry, done: (Result<DirectoryRecord>) -> Unit) =
+        read(app, done) { load(it, entry) }
+
+    fun export(app: Context, done: (Result<List<DirectoryRecord>>) -> Unit) =
+        read(app, done) { files -> entries(files).map { load(files, it) } }
 
     private fun release(app: Context, tree: Uri?) {
         if (tree != null) runCatching { app.contentResolver.releasePersistableUriPermission(tree, READ) }
     }
 
-    fun clear(app: Context, done: () -> Unit) {
-        worker.execute {
-            val files = files(app)
-            val tree = runCatching { readList(files).localTree() }.getOrNull()
-            files.delete(LIST)
-            files.delete(CURSOR)
-            release(app, tree)
-            main.post(done)
-        }
+    // Publish the new index atomically before pruning any replaced files or grants.
+    private fun commit(app: Context, files: SecureFiles, old: List<HistoryEntry>, next: List<HistoryEntry>) {
+        files.write(INDEX) { HistoryEntry.encode(next, it) }
+        val keep = next.map { it.id }.toSet() + INDEX
+        files.ids().filterNot(keep::contains).forEach(files::delete)
+        old.mapNotNull { it.origin.localTree() }.filter { uri ->
+            next.none { it.origin.localTree() == uri }
+        }.forEach { release(app, it) }
     }
 
-    // A restored tree needs a fresh user grant on first use. Keep the list until then.
-    fun restoreBackup(app: Context, record: DirectoryRecord, done: (Boolean) -> Unit) {
+    fun remove(app: Context, entry: HistoryEntry?, done: (Boolean) -> Unit) {
         worker.execute {
             val ok = runCatching {
                 val files = files(app)
-                val previous = runCatching { readList(files).localTree() }.getOrNull()
-                files.write(LIST, record.copy(id = UUID.randomUUID().toString())::encode)
-                files.delete(CURSOR)
-                if (previous != record.localTree()) release(app, previous)
+                if (entry == null) {
+                    // Only offered for an unreadable index.
+                    files.ids().forEach(files::delete)
+                } else {
+                    val old = entries(files)
+                    commit(app, files, old, old.filterNot { it.id == entry.id })
+                }
+            }.isSuccess
+            main.post { done(ok) }
+        }
+    }
+
+    private fun insert(app: Context, records: List<DirectoryRecord>) {
+        val files = files(app)
+        val old = entries(files)
+        val next = HistoryEntry.merge(records.map(::HistoryEntry), old)
+        records.forEach { record -> files.write(record.id, record::encode) }
+        commit(app, files, old, next)
+    }
+
+    fun restoreBackup(app: Context, records: List<DirectoryRecord>, done: (Boolean) -> Unit) {
+        worker.execute {
+            val ok = runCatching {
+                insert(app, records.map { it.copy(id = UUID.randomUUID().toString()) })
             }.isSuccess
             main.post { done(ok) }
         }
@@ -159,30 +256,32 @@ internal object DirectoryHistory {
 
     fun save(app: Context, record: DirectoryRecord) {
         worker.execute {
-            val files = files(app)
-            val old = runCatching { readList(files).localTree() }.getOrNull()
-            val tree = record.localTree()
+            val tree = record.origin.localTree()
+            var acquired = false
             runCatching {
                 if (tree != null && app.contentResolver.persistedUriPermissions.none {
                         it.uri == tree && it.isReadPermission
                     }) {
                     app.contentResolver.takePersistableUriPermission(tree, READ)
+                    acquired = true
                 }
-                files.write(LIST, record::encode)
-                if (old != tree) release(app, old)
+                insert(app, listOf(record))
             }.onFailure {
-                if (old != tree) release(app, tree)
+                if (acquired) release(app, tree)
                 main.post { Toast.makeText(app, "无法保存此目录的播放历史，本次仍可播放", Toast.LENGTH_LONG).show() }
             }
         }
     }
 
-    fun position(app: Context, id: String, index: Int) {
+    fun position(app: Context, id: String, index: Int, name: String) {
         worker.execute {
             runCatching {
-                files(app).write(CURSOR) { key ->
-                    SealedBytes.encrypt("$id:$index".toByteArray(), "cursor", key)
-                }
+                val files = files(app)
+                val old = entries(files)
+                val entry = old.find { it.id == id } ?: return@runCatching
+                if (entry.index == index || index !in 0 until entry.count) return@runCatching
+                val updated = old.map { if (it == entry) it.copy(index = index, name = name) else it }
+                files.write(INDEX) { HistoryEntry.encode(updated, it) }
             }
         }
     }

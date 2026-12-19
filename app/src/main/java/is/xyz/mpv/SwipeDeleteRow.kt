@@ -19,6 +19,7 @@ class SwipeDeleteRow(context: Context, attrs: AttributeSet?) : FrameLayout(conte
     private var open = false
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x

@@ -11,6 +11,5 @@
     android:minHeight="?listPreferredItemHeightSmall"
     android:paddingStart="?listPreferredItemPaddingStart"
     android:paddingEnd="?listPreferredItemPaddingEnd"
-    android:text="#1: SDH (eng)"
-    android:textAppearance="?android:textAppearanceMedium"
+    android:textAppearance="?attr/textAppearanceBodyLarge"
     android:textColor="?textColorAlertDialogListItem" />

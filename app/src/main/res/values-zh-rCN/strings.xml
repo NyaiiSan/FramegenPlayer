@@ -3,14 +3,11 @@
      them to be changed based on the locale and options. -->
 <resources>
     <!-- Simple strings. -->
-    <string name="mpv_activity">mpv</string>
     <string name="label_share_intent">在 mpv 中播放</string>
     <string name="title_activity_settings">设置</string>
     <string name="dialog_ok">确定</string>
     <string name="dialog_cancel">取消</string>
     <string name="dialog_save">保存</string>
-    <string name="dialog_yes">是</string>
-    <string name="dialog_no">否</string>
     <string name="dialog_prev">上一个</string>
     <string name="dialog_next">下一个</string>
     <string name="dialog_reset">重置</string>
@@ -37,7 +34,9 @@
     <string name="title_speed_dialog">播放速度</string>
     <string name="error_no_file">没有指定文件，正在退出</string>
     <string name="notice_file_appended">文件已附加到播放列表</string>
-    <string name="exit_warning_playlist">播放列表中还有 %d 项。\n您确定要退出吗？</string>
+    <string name="exit_playback">退出播放</string>
+    <string name="continue_playback">继续观看</string>
+    <string name="exit_warning_playlist">播放列表还有 %d 项未播放，确定退出吗？</string>
     <string name="contrast">对比度</string>
     <string name="video_brightness">视频亮度</string>
     <string name="gamma">伽马值</string>
@@ -45,11 +44,8 @@
     <string name="aspect_ratio">纵横比</string>
     <string name="audio_delay">音频延迟</string>
     <string name="sub_delay">字幕延迟</string>
-    <string name="notice_show_all_files">显示所有文件</string>
-    <string name="notice_show_media_files">仅显示媒体文件</string>
 
     <!-- Action buttons -->
-    <string name="option_remember_choice">记住选择于下次启动</string>
     <string name="uri_invalid_protocol">无效的协议</string>
     <string name="switch_orientation">切换显示方向</string>
     <string name="open_external_audio">打开外部音频…</string>
@@ -62,18 +58,10 @@
     <string name="sub_seek_button">按字幕定位</string>
     <string name="action_settings">设置</string>
     <string name="action_open_url">打开 URL</string>
-    <string name="action_pick_file">打开文件</string>
-    <string name="action_pick_file_old">打开文件 (旧版)</string>
-    <string name="action_external_storage">外部存储</string>
-    <string name="action_toggle_filter">切换过滤器</string>
-    <string name="action_open_doc">打开目录</string>
-    <string name="action_open_doc_tree">打开目录树</string>
-    <string name="file_picker_old">文件选择器\n（旧版）</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">常规</string>
 
-    <string name="pref_default_file_manager_path_title">默认文件管理器路径</string>
 
     <string name="pref_material_you_theming_summary">让首页、收藏夹和设置跟随系统壁纸配色</string>
     <string name="pref_default_audio_language_title">默认音频语言</string>
@@ -163,7 +151,6 @@
 
     <string name="pref_gpu_next_title">使用 gpu-next</string>
     <string name="pref_gpu_next_summary">使用新的视频渲染后端，基于 libplacebo。</string>
-    <string name="pref_version_info">版本信息</string>
 
     <string name="pref_edit_mpv_conf">编辑 mpv.conf</string>
     <string name="pref_edit_mpv_conf_message">您可以在这里直接编辑 mpv 的配置。</string>
@@ -178,9 +165,6 @@
     <string name="interpolation_switch">启用插值</string>
     <string name="interpolation_video_sync">视频同步</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">名称</string>
-    <string name="nnf_permission_external_write_denied">访问文件系统权限未被准许</string>
     <string name="pref_material_you_theming_title">莫奈动态色彩</string>
 
     <string name="playback_settings_title">播放设置</string>

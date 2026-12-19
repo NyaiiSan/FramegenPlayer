@@ -22,12 +22,6 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        supportActionBar?.setTitle(R.string.framegen_name)
-
-        // The original plan was to have the file/doc picker live as fragments
-        // under here but that requires refactoring I'm really not willing to figure out now.
-        // ~sfan5, 2022-06-30
-
         if (savedInstanceState == null) {
             with (supportFragmentManager.beginTransaction()) {
                 setReorderingAllowed(true)

@@ -3,13 +3,10 @@
      them to be changed based on the locale and options. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
-    <string name="mpv_activity">mpv</string>
     <string name="label_share_intent">Открыть в mpv</string>
     <string name="title_activity_settings">Настройки</string>
     <string name="dialog_cancel">Отмена</string>
     <string name="dialog_save">Сохранить</string>
-    <string name="dialog_yes">Да</string>
-    <string name="dialog_no">Нет</string>
     <string name="dialog_prev">Назад</string>
     <string name="dialog_next">Вперёд</string>
     <string name="dialog_reset">Сброс</string>
@@ -37,9 +34,6 @@
     <string name="aspect_ratio">Соотношение сторон</string>
     <string name="audio_delay">Задержка аудио</string>
     <string name="sub_delay">Задержка субтитров</string>
-    <string name="notice_show_all_files">Показывать все файлы</string>
-    <string name="notice_show_media_files">Показывать только медиафайлы</string>
-    <string name="option_remember_choice">Помнить выбор при следующем запуске</string>
     <string name="uri_invalid_protocol">Неправильный протокол</string>
 
     <!-- Action buttons -->
@@ -51,16 +45,9 @@
     <string name="toggle_stats">Переключить статистику</string>
     <string name="chapter_button">Глава</string>
     <string name="sub_seek_button">Искать по субтитрам</string>
-    <string name="file_picker_old">Выбор файлов\n(устаревший)</string>
     <string name="action_settings">Настройки</string>
     <string name="action_playlist">Список воспроизведения</string>
     <string name="action_open_url">Открыть URL</string>
-    <string name="action_open_doc">Открыть документ</string>
-    <string name="action_open_doc_tree">Открыть как документы</string>
-    <string name="action_pick_file">Выбрать файл</string>
-    <string name="action_pick_file_old">Выбрать файл (устаревшее)</string>
-    <string name="action_external_storage">Внешнее хранилище</string>
-    <string name="action_toggle_filter">Переключить фильтр</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">Основные</string>
@@ -70,7 +57,6 @@
     <string name="pref_header_developer">Для разработчиков</string>
     <string name="pref_header_advanced">Дополнительные</string>
 
-    <string name="pref_default_file_manager_path_title">Путь файлового менеджера по умолчанию</string>
 
     <string name="pref_material_you_theming_summary">Использовать динамические цвета</string>
 
@@ -147,7 +133,6 @@
     <string name="pref_gpu_next_title">Использовать GPU-next</string>
     <string name="pref_gpu_next_summary">Использовать новый модуль визуализации видео, основанный на libplacebo.</string>
 
-    <string name="pref_version_info">Информация о версии</string>
 
     <string name="pref_edit_mpv_conf">Редактировать mpv.conf</string>
     <string name="pref_edit_mpv_conf_message">Можно напрямую отредактировать конфигурацию mpv здесь.</string>
@@ -162,7 +147,4 @@
     <string name="interpolation_switch">Включить интерполяцию</string>
     <string name="interpolation_video_sync">Синхронизация видео</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">Имя</string>
-    <string name="nnf_permission_external_write_denied">В разрешении на доступ к файловой системе отказано</string>
 </resources>

@@ -3,14 +3,11 @@
      them to be changed based on the locale and options. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
-    <string name="mpv_activity">ام‌پی‌وی</string>
     <string name="label_share_intent">پخش در ام‌پی‌وی</string>
     <string name="title_activity_settings">تنظیمات</string>
     <string name="dialog_ok">قبول</string>
     <string name="dialog_cancel">لغو</string>
     <string name="dialog_save">ذخیره</string>
-    <string name="dialog_yes">بله</string>
-    <string name="dialog_no">خیر</string>
     <string name="dialog_prev">قبلی</string>
     <string name="dialog_next">بعدی</string>
     <string name="dialog_reset">بازنشانی</string>
@@ -47,9 +44,6 @@
     <string name="aspect_ratio">نسبت تصویر</string>
     <string name="audio_delay">تأخیر صدا</string>
     <string name="sub_delay">تأخیر زیرنویس</string>
-    <string name="notice_show_all_files">نمایش همهٔ پرونده‌ها</string>
-    <string name="notice_show_media_files">فقط نمایش پرونده‌های چندرسانه‌ای</string>
-    <string name="option_remember_choice">یادآوری انتخاب‌ها در اجرای بعدی</string>
     <string name="uri_invalid_protocol">پیکربندی نامعتبر</string>
 
     <!-- Action buttons -->
@@ -61,16 +55,9 @@
     <string name="toggle_stats">تغییر آمار</string>
     <string name="chapter_button">فصل</string>
     <string name="sub_seek_button">جابه‌جایی با زیرنویس</string>
-    <string name="file_picker_old">گزینش‌گر پرونده\n(قدیمی)</string>
     <string name="action_settings">تنظیمات</string>
     <string name="action_playlist">فهرست پخش</string>
     <string name="action_open_url">گشودن جریان</string>
-    <string name="action_open_doc">گشودن اسناد</string>
-    <string name="action_open_doc_tree">گشودن شاخهٔ اسناد</string>
-    <string name="action_pick_file">گزینش پرونده</string>
-    <string name="action_pick_file_old">گزینش پرونده (قدیمی)</string>
-    <string name="action_external_storage">ذخیره‌ساز خارجی</string>
-    <string name="action_toggle_filter">تغییر پالایه</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">عمومی</string>
@@ -92,7 +79,6 @@
     <string name="pref_header_advanced_summary"></string>
 
 
-    <string name="pref_default_file_manager_path_title">مسیر پیش‌گزیدهٔ مدیر پرونده</string>
 
     <string name="pref_material_you_theming_title">طراحی متریال</string>
     <string name="pref_material_you_theming_summary">استفاده از رنگ‌های پویا</string>
@@ -170,7 +156,6 @@
     <string name="pref_gpu_next_title">استفاده از gpu-next</string>
     <string name="pref_gpu_next_summary">از ارائه دهندهٔ ویدیویی جدید مبتنی بر libplacebo استفاده می‌کند.</string>
 
-    <string name="pref_version_info">اطلاعات نسخه</string>
 
     <string name="pref_edit_mpv_conf">ویرایش mpv.conf</string>
     <string name="pref_edit_mpv_conf_message">شما می‌توانید پیکربندی ام‌پی‌وی را به صورت مستقیم اینجا انجام دهید.</string>
@@ -185,7 +170,4 @@
     <string name="interpolation_switch">فعال کردن درون‌یابی</string>
     <string name="interpolation_video_sync">همگام‌سازی ویدیو</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">نام</string>
-    <string name="nnf_permission_external_write_denied">اجازهٔ دسترسی به سامانهٔ پرونده داده نشد</string>
 </resources>

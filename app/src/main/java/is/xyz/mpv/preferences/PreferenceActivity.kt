@@ -25,14 +25,13 @@ class PreferenceActivity : AppCompatActivity(),
     private lateinit var preferences: SharedPreferences
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
         preferences = PreferenceManager.getDefaultSharedPreferences(this)
-        preferences.registerOnSharedPreferenceChangeListener(this)
-        supportFragmentManager.addOnBackStackChangedListener(this)
         if (preferences.getBoolean("material_you_theming", true))
             DynamicColors.applyToActivityIfAvailable(this)
         enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        preferences.registerOnSharedPreferenceChangeListener(this)
+        supportFragmentManager.addOnBackStackChangedListener(this)
 
         val frameLayout = FrameLayout(this).apply {
             id = R.id.settings_container

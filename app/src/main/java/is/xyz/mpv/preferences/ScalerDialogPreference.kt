@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.widget.EditText
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.preference.Preference
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import `is`.xyz.mpv.R
@@ -34,8 +34,8 @@ class ScalerDialogPreference(
 
     override fun onClick() {
         super.onClick()
-        val dialog = AlertDialog.Builder(context)
-        binding = ScalerPrefBinding.inflate(LayoutInflater.from(context))
+        val dialog = MaterialAlertDialogBuilder(context)
+        binding = ScalerPrefBinding.inflate(LayoutInflater.from(dialog.context))
         dialog.setView(binding.root)
         dialog.setTitle(title)
         setupViews()

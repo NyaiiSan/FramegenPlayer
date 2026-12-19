@@ -3,7 +3,7 @@ package `is`.xyz.mpv.preferences
 import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.core.widget.addTextChangedListener
 import androidx.preference.Preference
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -42,8 +42,8 @@ class InterpolationDialogPreference(
 
     override fun onClick() {
         super.onClick()
-        val dialog = AlertDialog.Builder(context)
-        binding = InterpolationPrefBinding.inflate(LayoutInflater.from(context))
+        val dialog = MaterialAlertDialogBuilder(context)
+        binding = InterpolationPrefBinding.inflate(LayoutInflater.from(dialog.context))
         dialog.setView(binding.root)
         dialog.setTitle(title)
         setupViews()

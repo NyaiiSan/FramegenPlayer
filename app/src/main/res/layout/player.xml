@@ -22,7 +22,7 @@
                 <TextView android:id="@+id/minorTitleTextView" style="@style/PlayerLabel"
                     android:textSize="12sp" android:visibility="gone"/>
             </LinearLayout>
-            <Button android:id="@+id/fpsBtn" style="@style/PlayerChip" android:text="FPS"
+            <androidx.appcompat.widget.AppCompatButton android:id="@+id/fpsBtn" style="@style/PlayerChip" android:text="FPS"
                 android:contentDescription="切换帧率调试"/>
             <ImageButton android:id="@+id/topLockBtn" style="@style/PlayerIcon"
                 android:contentDescription="锁定屏幕" app:srcCompat="@drawable/ic_lock_24dp"/>
@@ -37,7 +37,7 @@
             android:paddingTop="28dp" android:paddingBottom="10dp" android:background="@drawable/player_bottom">
             <LinearLayout android:id="@+id/transport" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:gravity="center_vertical" android:layoutDirection="ltr">
-                <Button android:id="@+id/cycleSpeedBtn" style="@style/PlayerChip" android:layout_width="68dp"
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/cycleSpeedBtn" style="@style/PlayerChip" android:layout_width="68dp"
                     android:paddingHorizontal="2dp" android:contentDescription="播放速度"/>
                 <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
                 <ImageButton android:id="@+id/prevBtn" style="@style/PlayerIcon"
@@ -50,7 +50,7 @@
                 <ImageButton android:id="@+id/nextBtn" style="@style/PlayerIcon"
                     android:contentDescription="下一集" app:srcCompat="@drawable/ic_skip_next_black_24dp"/>
                 <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-                <Button android:id="@+id/toggleVfiBtn" style="@style/PlayerChip"
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/toggleVfiBtn" style="@style/PlayerChip"
                     android:layout_width="76dp" android:paddingHorizontal="4dp"
                     app:autoSizeTextType="uniform" app:autoSizeMinTextSize="11sp" app:autoSizeMaxTextSize="14sp"
                     android:contentDescription="补帧倍率" android:text="补帧 关"/>
@@ -69,9 +69,9 @@
                     android:contentDescription="音轨" app:srcCompat="@drawable/ic_audiotrack_black_24dp"/>
                 <ImageButton android:id="@+id/cycleSubsBtn" style="@style/PlayerIcon"
                     android:contentDescription="字幕" app:srcCompat="@drawable/ic_subtitles_black_24dp"/>
-                <Button android:id="@+id/cycleDecoderBtn" style="@style/PlayerChip" android:contentDescription="解码方式"/>
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/cycleDecoderBtn" style="@style/PlayerChip" android:contentDescription="解码方式"/>
                 <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1"/>
-                <Button android:id="@+id/queueBtn" style="@style/PlayerChip" android:text="播放列表"
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/queueBtn" style="@style/PlayerChip" android:text="播放列表"
                     android:drawableStart="@drawable/fg_list" android:drawablePadding="6dp"/>
             </LinearLayout>
         </LinearLayout>

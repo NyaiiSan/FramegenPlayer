@@ -2,14 +2,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <EditTextPreference
-        android:defaultValue="/sdcard"
-        android:key="default_file_manager_path"
-        app:useSimpleSummaryProvider="true"
-        app:iconSpaceReserved="false"
-        android:hint=""
-        android:title="@string/pref_default_file_manager_path_title" />
-
-    <EditTextPreference
         android:defaultValue="eng"
         android:key="default_audio_language"
         app:iconSpaceReserved="false"

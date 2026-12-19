@@ -50,7 +50,7 @@ internal class BackupDialog(
         val repeat = if (restore) null else field("再次输入密码").editText
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(if (restore) "恢复备份" else "加密导出")
-            .setMessage(if (restore) "仅恢复自己的备份。相同记录会被覆盖，其他收藏保留。备份中的历史会替换当前历史，本地目录可能需要重新授权。"
+            .setMessage(if (restore) "仅恢复自己的备份。相同记录会被覆盖，其他收藏保留。历史按目录合并，优先保留备份中的记录，最多 20 个，本地目录可能需要重新授权。"
                 else "备份含已保存的网络密码。请设置至少 8 位的独立密码，遗忘后无法找回。")
             .setView(box)
             .setNegativeButton("取消", null)
@@ -98,10 +98,10 @@ internal class BackupDialog(
     }
 
     private fun export(uri: Uri, password: CharArray) {
-        DirectoryHistory.read(app) { result ->
+        DirectoryHistory.export(app) snapshot@{ result ->
             if (worker.isShutdown) {
                 password.fill('\u0000')
-                return@read
+                return@snapshot
             }
             worker.execute {
                 val ok = runCatching {
@@ -128,10 +128,10 @@ internal class BackupDialog(
             // Authenticate and validate the entire archive before replacing any record.
             val saved = runCatching { data.favorites.forEach(store::save) }.isSuccess
             val done = { ok: Boolean ->
-                finish(if (ok) "已恢复 ${data.favorites.size} 个收藏" + if (data.history != null) "和历史播放目录" else ""
+                finish(if (ok) "已恢复 ${data.favorites.size} 个收藏" + if (data.history.isNotEmpty()) "和 ${data.history.size} 个历史目录" else ""
                     else "部分记录可能未恢复，请检查存储空间后重试", ok)
             }
-            if (saved && data.history != null) DirectoryHistory.restoreBackup(app, data.history, done)
+            if (saved && data.history.isNotEmpty()) DirectoryHistory.restoreBackup(app, data.history, done)
             else main.post { done(saved) }
         }
     }

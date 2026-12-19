@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.widget.EditText
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.preference.Preference
 import `is`.xyz.mpv.R
 import `is`.xyz.mpv.databinding.ConfEditorBinding
@@ -33,8 +33,8 @@ class ConfigEditDialogPreference(
 
     override fun onClick() {
         super.onClick()
-        val dialog = AlertDialog.Builder(context)
-        binding = ConfEditorBinding.inflate(LayoutInflater.from(context))
+        val dialog = MaterialAlertDialogBuilder(context)
+        binding = ConfEditorBinding.inflate(LayoutInflater.from(dialog.context))
         dialog.setView(binding.root)
         dialog.setTitle(title)
         dialog.setMessage(dialogMessage)

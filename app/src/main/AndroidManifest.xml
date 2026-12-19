@@ -19,8 +19,6 @@
         android:hasFragileUserData="true"
         android:usesCleartextTraffic="true"
         android:resizeableActivity="true"
-        android:requestLegacyExternalStorage="true"
-        android:preserveLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:icon="@mipmap/mpv_launcher_icon"
         android:roundIcon="@mipmap/mpv_launcher_icon"
@@ -45,7 +43,7 @@
             android:launchMode="singleTask"
             android:alwaysRetainTaskState="true"
             android:autoRemoveFromRecents="true"
-            android:theme="@style/AppTheme"
+            android:theme="@style/FrameGenTheme.Player"
             android:exported="true">
             <intent-filter> <!-- Media protocols -->
                 <action android:name="android.intent.action.VIEW" />
@@ -219,15 +217,8 @@
         </activity>
 
         <activity
-            android:name=".FilePickerActivity"
-            android:configChanges="orientation|screenSize"
-            android:screenOrientation="behind"
-            android:theme="@style/FilePickerThemeSpecial"
-            android:exported="false" />
-
-        <activity
             android:name=".preferences.PreferenceActivity"
-            android:theme="@style/AppTheme.Preference"
+            android:theme="@style/FrameGenSettings"
             android:parentActivityName=".MainActivity"
             android:launchMode="singleTop"
             android:label="@string/title_activity_settings" />

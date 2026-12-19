@@ -3,13 +3,10 @@
      them to be changed based on the locale and options. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
-    <string name="mpv_activity">mpv</string>
     <string name="title_activity_settings">Ayarlar</string>
     <string name="dialog_ok">Tamam</string>
     <string name="dialog_cancel">İptal</string>
     <string name="dialog_save">Kaydet</string>
-    <string name="dialog_yes">Evet</string>
-    <string name="dialog_no">Hayır</string>
     <string name="dialog_prev">Önceki</string>
     <string name="dialog_next">Sonraki</string>
     <string name="track_audio">Ses</string>
@@ -41,9 +38,6 @@
     <string name="aspect_ratio">En boy oranı</string>
     <string name="audio_delay">Ses gecikmesi</string>
     <string name="sub_delay">Alt yazı gecikmesi</string>
-    <string name="notice_show_all_files">Tüm dosyalar gösteriliyor</string>
-    <string name="notice_show_media_files">Yalnızca medya dosyaları gösteriliyor</string>
-    <string name="option_remember_choice">Bir sonraki başlangıçta seçimi hatırla</string>
 
     <!-- Action buttons -->
     <string name="switch_orientation">Yönü Değiştir</string>
@@ -54,14 +48,9 @@
     <string name="toggle_stats">İstatistikleri aç/kapat</string>
     <string name="chapter_button">Bölüm</string>
     <string name="sub_seek_button">Alt yazıya göre ara</string>
-    <string name="file_picker_old">Dosya Seçici\n(eski)</string>
     <string name="action_settings">Ayarlar</string>
     <string name="action_playlist">Oynatma Listesi</string>
     <string name="action_open_url">URL Aç</string>
-    <string name="action_open_doc_tree">Belge Ağacı Aç</string>
-    <string name="action_pick_file">Dosya Seç</string>
-    <string name="action_external_storage">Harici Depolama</string>
-    <string name="action_toggle_filter">Filtreyi Aç/Kapat</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">Genel</string>
@@ -71,7 +60,6 @@
     <string name="pref_header_developer">Geliştirici</string>
     <string name="pref_header_advanced">Gelişmiş</string>
 
-    <string name="pref_default_file_manager_path_title">Öntanımlı Dosya Yönetici Yolu</string>
 
     <string name="pref_default_audio_language_title">Öntanımlı Ses Dili</string>
     <string name="pref_default_audio_language_message">Birden fazla ses akışı olan bir video oynatılırken öntanımlı olarak seçilecek ses dil(ler)ini seçin.\nİki veya üç harfli dil kodları genellikle işe yarar. Birden fazla değer virgülle ayrılabilir.</string>
@@ -140,7 +128,6 @@
 
     <string name="pref_gpu_debug_title">OpenGL hata ayıklamayı etkinleştir</string>
 
-    <string name="pref_version_info">Sürüm bilgisi</string>
 
     <string name="pref_edit_mpv_conf">mpv.conf dosyasını düzenle</string>
     <string name="pref_edit_mpv_conf_message">mpv yapılandırmasını burada doğrudan düzenleyebilirsiniz.</string>
@@ -154,7 +141,4 @@
     <string name="interpolation_switch">İnterpolasyonu Etkinleştir</string>
     <string name="interpolation_video_sync">Video eşzamanlaması</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">Ad</string>
-    <string name="nnf_permission_external_write_denied">Dosya sistemine erişim izni reddedildi</string>
 </resources>

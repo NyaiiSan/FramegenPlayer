@@ -3,14 +3,11 @@
      them to be changed based on the locale and options. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
-    <string name="mpv_activity">mpv</string>
     <string name="label_share_intent">Відтворити з mpv</string>
     <string name="title_activity_settings">Налаштування</string>
     <string name="dialog_ok">OK</string>
     <string name="dialog_cancel">Скасувати</string>
     <string name="dialog_save">Зберегти</string>
-    <string name="dialog_yes">Так</string>
-    <string name="dialog_no">Ні</string>
     <string name="dialog_prev">Назад</string>
     <string name="dialog_next">Вперед</string>
     <string name="dialog_reset">Скинути</string>
@@ -45,9 +42,6 @@
     <string name="aspect_ratio">Співвідношення сторін</string>
     <string name="audio_delay">Затримка звуку</string>
     <string name="sub_delay">Затримка субтитрів</string>
-    <string name="notice_show_all_files">Показ усіх файлів</string>
-    <string name="notice_show_media_files">Показ лише медіафайлів</string>
-    <string name="option_remember_choice">Запамʼятати вибір для наступного запуску</string>
     <string name="uri_invalid_protocol">Некоректний протокол</string>
 
     <!-- Action buttons -->
@@ -59,16 +53,9 @@
     <string name="toggle_stats">Показати/приховати статистику</string>
     <string name="chapter_button">Розділ</string>
     <string name="sub_seek_button">Позиціювання за субтитрами</string>
-    <string name="file_picker_old">Вибір файлів\n(застарілий)</string>
     <string name="action_settings">Налаштування</string>
     <string name="action_playlist">Список відтворення</string>
     <string name="action_open_url">Відкрити адресу</string>
-    <string name="action_open_doc">Відкрити документ</string>
-    <string name="action_open_doc_tree">Відкрити дерево документів</string>
-    <string name="action_pick_file">Вибір файлів</string>
-    <string name="action_pick_file_old">Вибір файлів (застарілий)</string>
-    <string name="action_external_storage">Зовнішнє сховище</string>
-    <string name="action_toggle_filter">Увімкнути/вимкнути фільтр</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">Загальне</string>
@@ -78,7 +65,6 @@
     <string name="pref_header_developer">Для розробника</string>
     <string name="pref_header_advanced">Розширені</string>
 
-    <string name="pref_default_file_manager_path_title">Типовий шлях для менеджера файлів</string>
 
     <string name="pref_default_audio_language_title">Типова мова аудіо</string>
     <string name="pref_default_audio_language_message">Бажана до вибору мова (чи перелік мов) аудіо при відтворенні відео з декількома аудіопотоками.\nПрацюють дво- та трилітерні мовні коди. Значення можна розділяти комами.</string>
@@ -153,7 +139,6 @@
     <string name="pref_gpu_next_title">Використовувати gpu-next</string>
     <string name="pref_gpu_next_summary">Використати новий бекенд обробки відео на основі libplacebo.</string>
 
-    <string name="pref_version_info">Інформація про версію</string>
 
     <string name="pref_edit_mpv_conf">Редагувати mpv.conf</string>
     <string name="pref_edit_mpv_conf_message">Ви можете відредагувати конфігурацію mpv безпосередньо тут.</string>
@@ -167,7 +152,4 @@
     <string name="interpolation_switch">Увімкнути інтерполяцію</string>
     <string name="interpolation_video_sync">Синхронізація відео</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">Назва</string>
-    <string name="nnf_permission_external_write_denied">Відмовлено у доступі до файлової системи</string>
 </resources>

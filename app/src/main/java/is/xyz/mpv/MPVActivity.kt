@@ -8,7 +8,7 @@ import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
 import android.app.ForegroundServiceStartNotAllowedException
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.view.ContextThemeWrapper
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.app.PictureInPictureParams
@@ -26,7 +26,7 @@ import android.util.Log
 import android.media.AudioManager
 import android.net.Uri
 import android.os.*
-import android.preference.PreferenceManager.getDefaultSharedPreferences
+import androidx.preference.PreferenceManager.getDefaultSharedPreferences
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Rational
@@ -54,11 +54,9 @@ import androidx.core.view.updateLayoutParams
 import androidx.media.AudioAttributesCompat
 import androidx.media.AudioFocusRequestCompat
 import androidx.media.AudioManagerCompat
-import java.io.File
 import java.lang.IllegalArgumentException
 import kotlin.math.roundToInt
 
-typealias ActivityResultCallback = (Int, Intent?) -> Unit
 typealias StateRestoreCallback = () -> Unit
 
 class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObserver {
@@ -287,6 +285,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     // Activity lifetime
 
     override fun onCreate(icicle: Bundle?) {
+        val dynamic = getDefaultSharedPreferences(this).getBoolean("material_you_theming", true)
+        if (dynamic) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(icicle)
 
         // Do these here and not in MainActivity because mpv can be launched from a file browser
@@ -297,8 +297,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         binding = PlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        if (getDefaultSharedPreferences(this).getBoolean("material_you_theming", true) &&
-            DynamicColors.isDynamicColorAvailable()) {
+        if (dynamic && DynamicColors.isDynamicColorAvailable()) {
             val accent = getColor(android.R.color.system_accent1_200)
             binding.playbackSeekbar.progressTintList = ColorStateList.valueOf(accent)
             binding.playbackSeekbar.thumbTintList = ColorStateList.valueOf(accent)
@@ -718,11 +717,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var lockedUI = false
 
     // Scope Material 3 to the dialog, keeping the video surface and overlay controls unchanged.
-    private fun playerDialog(): MaterialAlertDialogBuilder {
-        val base = ContextThemeWrapper(this, R.style.FrameGenTheme)
-        val monet = getDefaultSharedPreferences(this).getBoolean("material_you_theming", true)
-        return MaterialAlertDialogBuilder(if (monet) DynamicColors.wrapContextIfAvailable(base) else base)
-    }
+    private fun playerDialog() = MaterialAlertDialogBuilder(this)
 
     private fun pauseForDialog(): StateRestoreCallback {
         gestures.cancel()
@@ -1033,15 +1028,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val restore = pauseForDialog()
         with (playerDialog()) {
             setMessage(getString(R.string.exit_warning_playlist, notYetPlayed))
-            setPositiveButton(R.string.dialog_yes) { dialog, _ ->
-                dialog.dismiss()
-                finishWithResult(RESULT_OK, true)
-            }
-            setNegativeButton(R.string.dialog_no) { dialog, _ ->
-                dialog.dismiss()
-                restore()
-            }
-            create().show()
+            setPositiveButton(R.string.exit_playback) { _, _ -> finishWithResult(RESULT_OK, true) }
+            setNegativeButton(R.string.continue_playback) { _, _ -> restore() }
+            setOnCancelListener { restore() }
+            show()
         }
     }
 
@@ -1308,19 +1298,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val impl = PlaylistDialog(player) { dialog.dismiss() }
 
         impl.listeners = object : PlaylistDialog.Listeners {
-            private fun openFilePicker(skip: Int) {
-                openFilePickerFor(RCODE_LOAD_FILE, "", skip) { result, data ->
-                    if (result == RESULT_OK) {
-                        val path = data!!.getStringExtra("path")!!
-                        MPVLib.command(arrayOf("loadfile", path, "append"))
-                        impl.refresh()
-                    }
+            override fun pickFile() = pickDocument { uri ->
+                if (uri != null) {
+                    MPVLib.command(arrayOf("loadfile", translateContentUri(uri), "append"))
+                    impl.refresh()
                 }
             }
-            override fun pickFile() = openFilePicker(FilePickerActivity.FILE_PICKER)
 
             override fun openUrl() {
-                val helper = Utils.OpenUrlDialog(this@MPVActivity, playerDialog())
+                val helper = Utils.OpenUrlDialog(playerDialog())
                 with (helper) {
                     builder.setPositiveButton(R.string.dialog_ok) { _, _ ->
                         MPVLib.command(arrayOf("loadfile", helper.text, "append"))
@@ -1588,33 +1574,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun openTopMenu() {
         val restoreState = pauseForDialog()
 
-        fun addExternalThing(cmd: String, result: Int, data: Intent?) {
-            if (result != RESULT_OK)
-                return
-            // file picker may return a content URI or a bare file path
-            val path = data!!.getStringExtra("path")!!
-            val path2 = if (path.startsWith("content://"))
-                translateContentUri(Uri.parse(path))
-            else
-                path
-            MPVLib.command(arrayOf(cmd, path2, "cached"))
+        fun addTrack(command: String) = pickDocument { uri ->
+            if (uri != null) MPVLib.command(arrayOf(command, translateContentUri(uri), "cached"))
+            restoreState()
         }
 
-        /******/
         val hiddenButtons = mutableSetOf<Int>()
         val buttons: MutableList<MenuItem> = mutableListOf(
-                MenuItem(R.id.audioBtn) {
-                    openFilePickerFor(RCODE_EXTERNAL_AUDIO, R.string.open_external_audio) { result, data ->
-                        addExternalThing("audio-add", result, data)
-                        restoreState()
-                    }; false
-                },
-                MenuItem(R.id.subBtn) {
-                    openFilePickerFor(RCODE_EXTERNAL_SUB, R.string.open_external_sub) { result, data ->
-                        addExternalThing("sub-add", result, data)
-                        restoreState()
-                    }; false
-                },
+                MenuItem(R.id.audioBtn) { addTrack("audio-add"); false },
+                MenuItem(R.id.subBtn) { addTrack("sub-add"); false },
                 MenuItem(R.id.playlistBtn) {
                     openPlaylistMenu(restoreState); false
                 },
@@ -1791,27 +1759,17 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
-    private var activityResultCallbacks: MutableMap<Int, ActivityResultCallback> = mutableMapOf()
-    private fun openFilePickerFor(requestCode: Int, title: String, skip: Int?, callback: ActivityResultCallback) {
-        val intent = Intent(this, FilePickerActivity::class.java)
-        intent.putExtra("title", title)
-        intent.putExtra("allow_document", true)
-        skip?.let { intent.putExtra("skip", it) }
-        // start file picker at directory of current file
-        val path = MPVLib.getPropertyString("path") ?: ""
-        if (path.startsWith('/'))
-            intent.putExtra("default_path", File(path).parent)
-
-        activityResultCallbacks[requestCode] = callback
-        startActivityForResult(intent, requestCode)
-    }
-    private fun openFilePickerFor(requestCode: Int, @StringRes titleRes: Int, callback: ActivityResultCallback) {
-        openFilePickerFor(requestCode, getString(titleRes), null, callback)
+    private var documentCallback: ((Uri?) -> Unit)? = null
+    private val documentPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val callback = documentCallback
+        documentCallback = null
+        callback?.invoke(uri)
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        activityResultCallbacks.remove(requestCode)?.invoke(resultCode, data)
+    private fun pickDocument(callback: (Uri?) -> Unit) {
+        documentCallback = callback
+        // Many providers report subtitles and uncommon audio formats as generic files.
+        documentPicker.launch(arrayOf("*/*"))
     }
 
     private fun refreshUi() {
@@ -2337,9 +2295,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // fraction to which audio volume is ducked on loss of audio focus
         private const val AUDIO_FOCUS_DUCKING = 0.5f
         // request codes for invoking other activities
-        private const val RCODE_EXTERNAL_AUDIO = 1000
-        private const val RCODE_EXTERNAL_SUB = 1001
-        private const val RCODE_LOAD_FILE = 1002
         // action of result intent
         private const val RESULT_INTENT = "is.xyz.mpv.MPVActivity.result"
         // stream type used with AudioManager

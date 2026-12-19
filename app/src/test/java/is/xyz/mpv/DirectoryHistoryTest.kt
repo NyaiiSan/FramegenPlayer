@@ -55,4 +55,36 @@ class DirectoryHistoryTest {
         assertEquals(0, DirectoryRecord.rescanIndex(remote, VideoRef("removed.mp4")))
         assertEquals(0, DirectoryRecord.rescanIndex(remote, null))
     }
+
+    @Test fun recentDirectoriesMoveToFrontAndEvictOnlyOldest() {
+        val entries = (1..21).map {
+            HistoryEntry(DirectoryRecord(local.origin.copy(address = "content://provider/tree/$it"), episodes, 1))
+        }
+        val full = HistoryEntry.merge(entries.take(20), emptyList())
+        val added = HistoryEntry.merge(listOf(entries.last()), full)
+        assertEquals(20, added.size)
+        assertEquals(entries.last(), added.first())
+        assertFalse(entries[19] in added)
+        val replayed = HistoryEntry(DirectoryRecord(entries[5].origin.copy(title = "重命名"), episodes, 0))
+        val reordered = HistoryEntry.merge(listOf(replayed), added)
+        assertEquals(listOf(replayed) + added.filterNot { it == entries[5] }, reordered)
+        assertEquals(0, reordered.first().index)
+        assertEquals(1, reordered[1].index)
+    }
+
+    @Test fun encryptedIndexSeparatesRemotePathsAndRetainsEachPosition() {
+        val share = Share(false, "https://nas/dav/", "alice", "secret")
+        fun remote(path: String, index: Int) = HistoryEntry(DirectoryRecord(
+            DirectoryOrigin.network(share, listOf("剧集", path)), episodes, index))
+        val a = remote("A", 0)
+        val b = remote("B", 1)
+        val newer = remote("A", 1)
+        val merged = HistoryEntry.merge(listOf(newer), listOf(b, a, HistoryEntry(local)))
+        assertEquals(listOf(newer, b, HistoryEntry(local)), merged)
+        val bytes = HistoryEntry.encode(merged, key)
+        assertFalse(bytes.decodeToString().contains(share.url))
+        assertEquals(merged, HistoryEntry.decode(bytes, key))
+        bytes[20] = (bytes[20].toInt() xor 1).toByte()
+        assertThrows(GeneralSecurityException::class.java) { HistoryEntry.decode(bytes, key) }
+    }
 }

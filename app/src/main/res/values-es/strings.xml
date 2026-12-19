@@ -3,14 +3,11 @@
      them to be changed based on the locale and options. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Simple strings. -->
-    <string name="mpv_activity">mpv</string>
     <string name="label_share_intent">Reproducir en mpv</string>
     <string name="title_activity_settings">Ajustes</string>
     <string name="dialog_ok">Aceptar</string>
     <string name="dialog_cancel">Cancelar</string>
     <string name="dialog_save">Guardar</string>
-    <string name="dialog_yes">Sí</string>
-    <string name="dialog_no">No</string>
     <string name="dialog_prev">Anterior</string>
     <string name="dialog_next">Siguiente</string>
     <string name="track_audio">Audio</string>
@@ -45,9 +42,6 @@
     <string name="aspect_ratio">Relación de aspecto</string>
     <string name="audio_delay">Retraso de audio</string>
     <string name="sub_delay">Retraso de subtítulos</string>
-    <string name="notice_show_all_files">Mostrando todos los archivos</string>
-    <string name="notice_show_media_files">Mostrando solo archivos multimedia</string>
-    <string name="option_remember_choice">Recordar la elección en el próximo inicio</string>
     <string name="uri_invalid_protocol">Protocolo no válido</string>
 
     <!-- Action buttons -->
@@ -59,16 +53,9 @@
     <string name="toggle_stats">Alternar estadísticas</string>
     <string name="chapter_button">Capítulo</string>
     <string name="sub_seek_button">Desplazarse por subtítulo</string>
-    <string name="file_picker_old">Selector de archivos\n(heredado)</string>
     <string name="action_settings">Ajustes</string>
     <string name="action_playlist">Lista de reproducción</string>
     <string name="action_open_url">Abrir URL</string>
-    <string name="action_open_doc">Abrir documento</string>
-    <string name="action_open_doc_tree">Abrir árbol de documentos</string>
-    <string name="action_pick_file">Seleccionar archivo</string>
-    <string name="action_pick_file_old">Seleccionar archivo (heredado)</string>
-    <string name="action_external_storage">Almacenamiento externo</string>
-    <string name="action_toggle_filter">Alternar filtro</string>
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">General</string>
@@ -78,7 +65,6 @@
     <string name="pref_header_developer">Desarrollador</string>
     <string name="pref_header_advanced">Avanzado</string>
 
-    <string name="pref_default_file_manager_path_title">Ruta predeterminada del administrador de archivos</string>
 
     <string name="pref_default_audio_language_title">Idiomas predeterminados de audio</string>
     <string name="pref_default_audio_language_message">Seleccione los idiomas de audio que se seleccionarán de manera predeterminada al reproducir un vídeo con varias transmisiones de audio.\nLos códigos de idiomas de dos o tres letras suelen funcionar. Los valores múltiples se pueden delimitar con comas.</string>
@@ -147,7 +133,6 @@
 
     <string name="pref_gpu_debug_title">Activar depuración OpenGL</string>
 
-    <string name="pref_version_info">Información de versión</string>
 
     <string name="pref_edit_mpv_conf">Editar mpv.conf</string>
     <string name="pref_edit_mpv_conf_message">Puede editar directamente la configuración de mpv aquí.</string>
@@ -161,7 +146,4 @@
     <string name="interpolation_switch">Activar interpolación</string>
     <string name="interpolation_video_sync">Sincronización de vídeo</string>
 
-    <!-- File picker -->
-    <string name="nnf_name">Nombre</string>
-    <string name="nnf_permission_external_write_denied">Permiso para acceder al sistema de archivos denegado</string>
 </resources>

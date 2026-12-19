@@ -224,7 +224,7 @@ internal object DirectoryQueue {
             queue.saved = true
             DirectoryHistory.save(app, queue.record.copy(index = index))
         } else {
-            DirectoryHistory.position(app, queue.record.id, index)
+            DirectoryHistory.position(app, queue.record.id, index, queue.record.videos[index].name)
         }
     }
 
