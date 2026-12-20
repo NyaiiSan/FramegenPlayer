@@ -27,8 +27,7 @@ jobs:
   elite:
     if: >-
       github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
-      github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
-      github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
+      github.actor_id == '122692574' && github.triggering_actor == 'NyaiiSan'
     name: ARM64 · ${{ inputs.target }} · ${{ inputs.build_server }}
     outputs:
       unsigned_id: ${{ steps.transfer.outputs.artifact-id }}
@@ -99,8 +98,7 @@ jobs:
   sign:
     if: >-
       github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
-      github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
-      github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
+      github.actor_id == '122692574' && github.triggering_actor == 'NyaiiSan'
     environment: apk-signing
     needs: elite
     permissions:

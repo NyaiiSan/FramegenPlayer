@@ -54,8 +54,8 @@ def owner(user):
 
 def check_repo():
     repo = api(f"repos/{REPO}")
-    check(repo["id"] == REPO_ID and owner(repo["owner"]) and repo["default_branch"] == "main",
-          "Unexpected repository, owner or default branch")
+    check(repo["id"] == REPO_ID and owner(repo["owner"]), "Unexpected repository or owner")
+    return repo["default_branch"]
 
 
 def upload(target):
@@ -65,13 +65,13 @@ def upload(target):
     check(path.with_suffix(".apk.sha256").read_text().strip() == f"{digest}  {path.name}",
           "APK differs from the local build checksum. Rebuild before uploading.")
     check(owner(api("user")), "Sign in to github.com with the repository owner account")
-    check_repo()
+    default_branch = check_repo()
     tag = "unsigned-" + uuid.uuid4().hex
     repo = "github.com/" + REPO
-    gh("release", "create", tag, str(path), "--draft", "--repo", repo, "--target", "main",
+    gh("release", "create", tag, str(path), "--draft", "--repo", repo, "--target", default_branch,
        "--title", f"Unsigned {target} {digest[:12]}", "--notes", "Temporary signing input. Do not publish.")
     print(f"Uploaded draft {tag}. To retry manually: target={target}, SHA-256={digest}", flush=True)
-    gh("workflow", "run", "sign-only.yml", "--repo", repo, "--ref", "main",
+    gh("workflow", "run", "sign-only.yml", "--repo", repo, "--ref", default_branch,
        "-f", f"target={target}", "-f", f"sha256={digest}")
     print(f"https://github.com/{REPO}/actions/workflows/sign-only.yml")
 

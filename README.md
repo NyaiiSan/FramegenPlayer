@@ -18,13 +18,15 @@ python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并�
 
 **直接复用已有的 Repository secrets。** 两个工作流都读取 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`。无需查看明文、重新录入或迁移。请保留原值，尤其在没有离线备份时。若 `apk-signing` 环境中存在同名 Secret，[环境值优先](https://docs.github.com/en/actions/reference/security/secrets)，请避免混用不同的密钥和密码。
 
-将改动推送至默认分支 `main` 后，[手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)才会出现在 Actions 页面。两个工作流都只接受仓库 `NyaiiSan/FramegenPlayer`（ID `1501833943`）的所有者 `NyaiiSan`（ID `122692574`）从 `main` 新发起的运行。推送、PR 和标签不会启动构建。重试时使用 **Run workflow** 新建运行，禁止用 **Re-run jobs** 复用之前的授权。
+[手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)需要在默认分支上存在。两个工作流都允许仓库 `NyaiiSan/FramegenPlayer`（ID `1501833943`）的所有者 `NyaiiSan`（ID `122692574`）选择任意可信分支手动启动，也允许所有者重新运行。推送、PR 和标签不会自动启动构建。本地上传脚本默认使用仓库的默认分支发起签名。
 
-**注意仓库写权限。** 仓库级 Secrets 也可被其他工作流引用。只向可信人员授予写权限并保护 `main`。可在 **Settings → Environments → [apk-signing](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)** 限制分支为 `main`、只允许 `NyaiiSan` 审批并允许本人审批自己的运行。该设置只保护引用此环境的任务。若要隔离其他工作流，需要将签名密钥仅保存在受保护的环境中。有可靠离线备份时才考虑迁移，先验证签名指纹一致，再考虑移除仓库级副本。
+**运行前核对分支和提交。** 签名步骤会使用所选提交中的脚本和签名密钥。只运行已审核的代码，并检查 **Settings → Environments → [apk-signing](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)** 的分支规则和审批要求。环境规则独立于工作流条件。仓库级 Secrets 也可被其他工作流引用，只向可信人员授予写权限。
+
+[重新运行](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)沿用原提交。更新代码或工作流后，用 **Run workflow** 新建运行。完整构建的未签名中间产物会在签名任务结束时清理，若已删除或过期，请重跑所有任务。独立签名重跑时需确保原下载地址或草稿附件仍然有效。
 
 ### 上传、审批和下载
 
-打开 **Actions → [FrameGen Sign only](.github/workflows/sign-only.yml) → Run workflow**，选 `main` 和对应的 `target`。在 `sha256` 填写本机 `.apk.sha256` 文件中前 64 位小写十六进制字符，也可以在本机运行 `sha256sum build/out/FrameGen-elite-unsigned.apk` 获取。务必使用本机构建文件的摘要，不能直接照抄下载站提供的值。
+打开 **Actions → [FrameGen Sign only](.github/workflows/sign-only.yml) → Run workflow**，选可信分支和对应的 `target`。在 `sha256` 填写本机 `.apk.sha256` 文件中前 64 位小写十六进制字符，也可以在本机运行 `sha256sum build/out/FrameGen-elite-unsigned.apk` 获取。务必使用本机构建文件的摘要，不能直接照抄下载站提供的值。
 
 - **填写 `apk_url`**。提供可以匿名访问的公网 HTTPS 直链，要求有效证书、IPv4、443 端口、文件不超过 512 MiB，最多五次跳转。表单输入可能公开，勿填写密码、令牌或私密链接。下载时不发送 GitHub 凭证。此模式核验触发账号和本地文件摘要，无法验证第三方网站的上传账号。
 - **留空 `apk_url`**。使用本仓库的 Release 草稿，额外核对草稿作者和[附件上传人](https://docs.github.com/en/rest/releases/assets)。`--sign` 和 `ci/signing.py upload` 已自动上传并发起运行。也可在 **Releases → Draft a new release** 附加原名 `FrameGen-elite-unsigned.apk` 或 `FrameGen-gen6-unsigned.apk`，保存草稿，切勿发布。GitHub [只向有推送权限的调用方列出草稿](https://docs.github.com/en/rest/releases/releases#list-releases)，因此任务申请 `contents: write`。脚本检索最近 100 条 Release，按附件 ID 下载。用完请手动删除草稿。
@@ -33,7 +35,7 @@ python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并�
 
 ## GitHub Actions 完整构建
 
-在 **Actions → FrameGen Android → Run workflow** 选择 `main`、`build_server` 和下表中的 `target`。默认的 `github-hosted` 使用 GitHub Ubuntu 24.04。选择 `framegen-debian` 时，专用 Debian Runner 运行 Docker 编译，离线时任务会排队。两条路径和独立的仅签名工作流均在 GitHub 官方机器上签名。最终产物 `FrameGen-<target>-<运行编号>` 保留 7 天。
+在 **Actions → FrameGen Android → Run workflow** 选择要构建的可信分支、`build_server` 和下表中的 `target`。默认的 `github-hosted` 使用 GitHub Ubuntu 24.04。选择 `framegen-debian` 时，专用 Debian Runner 运行 Docker 编译，离线时任务会排队。两条路径和独立的仅签名工作流均在 GitHub 官方机器上签名。最终产物 `FrameGen-<target>-<运行编号>` 保留 7 天。
 
 Debian 只生成未签名 APK。服务器使用独立工作目录和只读 SDK，任务结束后清理构建容器、工作区、Gradle 缓存和本次编译产物。服务重启及下一次任务开始时再次清理。保留 SDK、Docker 工具链镜像和 Runner 注册信息，不清理个人工作区。签名任务完成后尝试删除本次 `unsigned-` 中间产物，若取消、未获审批或删除失败，保留期为 1 天。
 

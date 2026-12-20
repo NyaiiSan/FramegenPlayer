@@ -26,9 +26,8 @@ jobs:
   sign:
     if: >-
       github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
-      github.repository_owner_id == '122692574' && github.ref == 'refs/heads/main' &&
-      github.actor_id == '122692574' &&
-      github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
+      github.repository_owner_id == '122692574' && github.actor_id == '122692574' &&
+      github.triggering_actor == 'NyaiiSan'
     environment: apk-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -79,6 +78,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: FrameGen-${{ inputs.target }}-signed-${{ github.run_number }}
+          overwrite: true
           path: |
             build/out/FrameGen-${{ inputs.target }}-release.apk
             build/out/SIGNING_CERT.txt

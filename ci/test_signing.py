@@ -38,6 +38,20 @@ class HandoffTest(unittest.TestCase):
                       "digest": "sha256:" + self.digest, "id": 42, "size": len(self.data)}
         self.draft = {"draft": True, "author": owner, "assets": [self.asset]}
 
+    def test_upload_uses_repository_default_branch(self):
+        repo = {**self.repo, "default_branch": "release/android"}
+        path = self.root / "build/out" / signing.name("elite")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(self.data)
+        path.with_suffix(".apk.sha256").write_text(f"{self.digest}  {path.name}")
+        with patch.object(signing, "ROOT", self.root), \
+                patch.object(signing, "api", side_effect=[repo["owner"], repo]), \
+                patch.object(signing, "gh") as gh:
+            signing.upload("elite")
+        draft, dispatch = gh.call_args_list
+        for call, flag in ((draft, "--target"), (dispatch, "--ref")):
+            self.assertEqual(call.args[call.args.index(flag) + 1], repo["default_branch"])
+
     def test_reject_wrong_draft_or_asset(self):
         other = {"id": 17, "type": "User", "login": "NyaiiSan"}
         for change in ({"draft": False}, {"author": other}, {"uploader": other},
