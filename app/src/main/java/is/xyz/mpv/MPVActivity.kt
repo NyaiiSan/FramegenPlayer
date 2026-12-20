@@ -427,15 +427,19 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             return
         }
 
-        val load = if (intent.action == DirectoryQueue.ACTION) "loadlist" else "loadfile"
-        if (!activityIsForeground && didResumeBackgroundPlayback) {
-            MPVLib.command(arrayOf(load, filepath, "append"))
+        if (intent.action == DirectoryQueue.ACTION) {
+            // An explicit directory selection must use playlist-start, even if
+            // the old player was kept alive by background playback.
+            checkpointDirectory()
+            setIntent(intent)
+            DirectoryQueue.load(filepath)
+            player.paused = false
+        } else if (!activityIsForeground && didResumeBackgroundPlayback) {
+            MPVLib.command(arrayOf("loadfile", filepath, "append"))
             showToast(getString(R.string.notice_file_appended))
             moveTaskToBack(true)
-        } else if (intent.action == DirectoryQueue.ACTION) {
-            DirectoryQueue.load(filepath)
         } else {
-            MPVLib.command(arrayOf(load, filepath))
+            MPVLib.command(arrayOf("loadfile", filepath))
         }
     }
 
@@ -2158,7 +2162,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun eventProperty(property: String, value: Long) {
-        if (property == "time-pos") checkpointDirectory(force = false)
+        if (property == "time-pos") checkpointDirectory(force = false, observedSeconds = value)
         if (psc.update(property, value))
             updateMediaSession()
 
@@ -2185,9 +2189,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     @Volatile private var directoryProgress: DirectoryProgress? = null
 
-    private fun checkpointDirectory(force: Boolean = true) {
+    private fun checkpointDirectory(force: Boolean = true, observedSeconds: Long? = null) {
         val progress = directoryProgress ?: return
-        progress.checkpoint(SystemClock.elapsedRealtime(), force) {
+        progress.checkpoint(SystemClock.elapsedRealtime(), force, observedSeconds) {
             if (MPVLib.getPropertyString("path") == progress.uri) player.timePos else null
         }
     }
@@ -2204,6 +2208,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             if (progress != null && progress.resumeMs > 0)
                 MPVLib.command(arrayOf("seek", (progress.resumeMs / 1000.0).toString(), "absolute+exact"))
         }
+        if (eventId == MpvEvent.MPV_EVENT_SEEK) directoryProgress?.seeking()
         if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART) {
             directoryProgress?.restart(SystemClock.elapsedRealtime())
         }
@@ -2214,6 +2219,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             pendingFileReset = true
             for (c in onloadCommands)
                 MPVLib.command(c)
+            // The external intent's start position and subtitles are file-specific.
+            onloadCommands.clear()
             if (this.statsLuaMode > 0 && !playbackHasStarted) {
                 MPVLib.command(arrayOf("script-binding", "stats/display-page-${this.statsLuaMode}-toggle"))
             }

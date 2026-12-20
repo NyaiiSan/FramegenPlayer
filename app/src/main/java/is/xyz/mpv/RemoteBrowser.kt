@@ -13,12 +13,21 @@ import `is`.xyz.mpv.databinding.NetworkEntryBinding
 import `is`.xyz.mpv.net.NetworkSource.Entry
 import `is`.xyz.mpv.net.Share
 
+// Only use favorites saved successfully during this session. A sibling folder
+// must not become dependent on the credentials of an unrelated bookmark.
+internal fun Map<List<String>, Share>.favoriteFor(path: List<String>): Share? {
+    for (depth in path.size downTo 1) {
+        get(path.subList(0, depth))?.let { return it }
+    }
+    return null
+}
+
 /** One window owns the path, selection and pending action for a whole browsing session. */
 internal class RemoteBrowser(
     context: Context, private val share: Share,
     private val cancel: () -> Unit,
     private val open: (List<String>, Boolean) -> Unit,
-    private val scan: (List<String>) -> Unit,
+    private val scan: (Share, List<String>) -> Unit,
     private val save: (Share, (Boolean) -> Unit) -> Unit
 ) {
     private val builder = MaterialAlertDialogBuilder(context)
@@ -29,13 +38,13 @@ internal class RemoteBrowser(
     fun scanning() = loading(requireNotNull(current), "正在扫描此目录和子目录…")
     private var items = emptyList<Entry>()
     private val scroll = mutableMapOf<List<String>, Int>()
-    private val saved = mutableSetOf<List<String>>()
+    private val saved = mutableMapOf<List<String>, Share>()
 
     init {
         ui.close.setOnClickListener { dialog.cancel() }
         ui.up.setOnClickListener { back() }
         dialog.onBackPressedDispatcher.addCallback(dialog) { back() }
-        ui.play.setOnClickListener { current?.let(scan) }
+        ui.play.setOnClickListener { current?.let { path -> scan(saved.favoriteFor(path) ?: share, path) } }
         ui.list.setOnItemClickListener { _, _, position, _ ->
             val entry = items[position]
             open(requireNotNull(current) + entry.name, entry.directory)
@@ -44,10 +53,11 @@ internal class RemoteBrowser(
             val path = current ?: return@setOnClickListener
             notice("将在本机加密保存此目录和连接凭据。", "确认收藏") {
                 ui.retry.isEnabled = false
-                save(Share(share.smb, share.url, share.user, share.password, path = path,
-                    allowLanHttp = share.allowLanHttp)) { ok ->
+                val favorite = Share(share.smb, share.url, share.user, share.password, path = path,
+                    allowLanHttp = share.allowLanHttp)
+                save(favorite) { ok ->
                     ui.retry.isEnabled = true
-                    if (ok) saved.add(path)
+                    if (ok) saved[path] = favorite
                     if (dialog.isShowing && current == path && ui.retry.isVisible) display()
                 }
             }

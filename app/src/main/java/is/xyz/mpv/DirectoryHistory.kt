@@ -173,6 +173,7 @@ internal data class HistoryEntry(
 internal class DirectoryProgress(val uri: String, val resumeMs: Long, private val save: (Long) -> Unit) {
     private var ready = false
     private var stored = resumeMs
+    private var latest = resumeMs
     private var nextUpdate = 0L
 
     companion object {
@@ -180,16 +181,29 @@ internal class DirectoryProgress(val uri: String, val resumeMs: Long, private va
             if (duration != null && duration > 0 && ms >= duration * 1000) 0L else ms
     }
 
-    @Synchronized fun restart(now: Long) {
-        ready = true
-        nextUpdate = now + 10_000
+    @Synchronized fun seeking() {
+        // A seek can fail (e.g. the NAS went offline). Keep the last played time
+        // until mpv confirms playback at the new position.
+        ready = false
     }
 
-    @Synchronized fun checkpoint(now: Long, force: Boolean, read: () -> Double?) {
-        if (!ready || (!force && now < nextUpdate)) return
+    @Synchronized fun restart(now: Long) {
+        ready = true
+        // PLAYBACK_RESTART also fires after every seek and decoder change.
+        if (nextUpdate == 0L) nextUpdate = now + 10_000
+    }
+
+    @Synchronized fun checkpoint(now: Long, force: Boolean, observedSeconds: Long? = null, read: () -> Double?) {
+        if (!ready) return
+        if (observedSeconds != null && observedSeconds >= 0) latest = observedSeconds * 1000
+        if (!force && now < nextUpdate) return
         val seconds = read()?.takeIf { it.isFinite() && it >= 0 } ?: return
         nextUpdate = now + 10_000
-        val ms = (seconds * 1000).toLong()
+        latest = (seconds * 1000).toLong()
+        persist(latest)
+    }
+
+    private fun persist(ms: Long) {
         if (ms == stored) return
         stored = ms
         save(ms)
@@ -197,7 +211,10 @@ internal class DirectoryProgress(val uri: String, val resumeMs: Long, private va
 
     @Synchronized fun end(finished: Boolean) {
         ready = false
-        if (finished && stored != 0L) save(0)
+        // At END_FILE mpv no longer exposes time-pos. On an interrupted stream
+        // use the last observed second, preserving a more precise pause/exit save.
+        if (finished) persist(0)
+        else if (kotlin.math.abs(latest - stored) >= 1000) persist(latest)
     }
 }
 

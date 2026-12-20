@@ -69,6 +69,39 @@ class DirectoryHistoryTest {
         assertEquals(0L, saved.last())
     }
 
+    @Test fun repeatedSeeksDoNotPostponePeriodicSavesOrSaveUnplayedTargets() {
+        val saved = mutableListOf<Long>()
+        val progress = DirectoryProgress("video", 0) { saved.add(it) }
+        progress.restart(0)
+        for (n in 1L..3L) {
+            progress.seeking()
+            progress.checkpoint(n * 3000, true, 400L) { error("pending seek") }
+            progress.restart(n * 3000 + 100)
+        }
+        progress.checkpoint(10_001, false, 53L) { 53.25 }
+        assertEquals(listOf(53_250L), saved)
+        progress.checkpoint(12_000, false, 55L) { error("too early for another write") }
+        progress.seeking()
+        progress.checkpoint(12_100, false, 400L) { error("failed seek") }
+        progress.end(false)
+        assertEquals(listOf(53_250L, 55_000L), saved)
+    }
+
+    @Test fun interruptionPreservesExactExitAndNaturalEofClearsLastObservation() {
+        val saved = mutableListOf<Long>()
+        val progress = DirectoryProgress("video", 0) { saved.add(it) }
+        progress.restart(0)
+        progress.checkpoint(3000, true) { 18.625 }
+        progress.checkpoint(3100, false, 19L) { error("already saved") }
+        progress.end(false)
+        assertEquals(listOf(18_625L), saved)
+        val last = DirectoryProgress("video", 18_625) { saved.add(it) }
+        last.restart(4000)
+        last.checkpoint(5000, false, 20L) { error("not due yet") }
+        last.end(true)
+        assertEquals(listOf(18_625L, 0L), saved)
+    }
+
     @Test fun localSnapshotSurvivesRestartAndKeepsDocumentIds() {
         val bytes = local.encode(key)
         assertFalse(bytes.decodeToString().contains(local.origin.address))
@@ -76,6 +109,20 @@ class DirectoryHistoryTest {
         assertEquals(local, DirectoryRecord.decode(bytes, key))
         bytes[15] = (bytes[15].toInt() xor 1).toByte()
         assertThrows(GeneralSecurityException::class.java) { DirectoryRecord.decode(bytes, key) }
+    }
+
+    @Test fun browsingAfterSavingUsesTheClosestFavoriteForHistory() {
+        val folder = Share(true, "smb://nas/media", "alice", "pw", path = listOf("Shows"))
+        val child = Share(true, folder.url, "alice", "pw", path = folder.path + "Series")
+        val saved = mapOf(folder.path to folder, child.path to child)
+        val season = child.path + "Season 1"
+        val origin = DirectoryOrigin.network(requireNotNull(saved.favoriteFor(season)), season)
+        assertTrue(origin.matches(child))
+        assertFalse(origin.matches(folder))
+        assertSame(child, saved.favoriteFor(child.path))
+        assertSame(folder, saved.favoriteFor(folder.path + "Other"))
+        assertNull(saved.favoriteFor(listOf("Shows2")))
+        assertNull(saved.favoriteFor(emptyList()))
     }
 
     @Test fun networkHistoryReferencesTheCorrectFavoriteWithoutCredentials() {

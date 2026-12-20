@@ -464,8 +464,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         lateinit var browser: RemoteBrowser
         browser = RemoteBrowser(requireContext(), share, { generation++ },
             open = { path, directory -> browse(share, path, directory, browser = browser) },
-            scan = { path ->
-                scanDirectory(browser = browser) { check -> DirectoryQueue.network(app, share, path, check) }
+            scan = { selected, path ->
+                scanDirectory(browser = browser) { check -> DirectoryQueue.network(app, selected, path, check) }
             },
             save = { favorite, done -> saveFavorite(favorite, done) })
         dialog = browser.dialog
