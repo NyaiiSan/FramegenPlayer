@@ -31,9 +31,18 @@ python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并�
 
 若设置了环境审批，审批前核对工作流、提交、账号和摘要。两种模式均先校验下载内容、包名、调试标志、对齐、已有签名、原生库和芯片模型，再签名。不执行 APK 或运行 Gradle。运行成功后在 **Artifacts** 下载 `FrameGen-<target>-signed-<编号>`，解压并运行 `sha256sum -c SHA256SUMS`，核对 `SIGNING_CERT.txt` 后安装 `FrameGen-<target>-release.apk`。签名产物保留 7 天，公开仓库的产物可能被其他人下载。
 
-## 备用的 GitHub 完整构建
+## GitHub Actions 完整构建
 
-需要云端重新编译时，在 **Actions → FrameGen Android → Run workflow** 选择 `main` 和下表中的 `target`。审批签名后下载 `FrameGen-<target>-<运行编号>`。`unsigned-` 开头的中间产物仅在任务间传递，保留一天。
+在 **Actions → FrameGen Android → Run workflow** 选择 `main`、`build_server` 和下表中的 `target`。默认的 `github-hosted` 使用 GitHub Ubuntu 24.04。选择 `framegen-debian` 时，专用 Debian Runner 运行 Docker 编译，离线时任务会排队。两条路径和独立的仅签名工作流均在 GitHub 官方机器上签名。最终产物 `FrameGen-<target>-<运行编号>` 保留 7 天。
+
+Debian 只生成未签名 APK。服务器使用独立工作目录和只读 SDK，任务结束后清理构建容器、工作区、Gradle 缓存和本次编译产物。服务重启及下一次任务开始时再次清理。保留 SDK、Docker 工具链镜像和 Runner 注册信息，不清理个人工作区。签名任务完成后尝试删除本次 `unsigned-` 中间产物，若取消、未获审批或删除失败，保留期为 1 天。
+
+Runner 使用专属标签 `framegen-debian`，仅接受所有者手动发起的 `build.yml` 编译任务。仓库是公开的，服务账号有 Docker 权限，切勿将此机器分配给 PR、外部贡献者代码或未经审查的工作流。参见 [GitHub 自托管安全建议](https://docs.github.com/en/actions/reference/security/secure-use)。服务脚本见 [ci/runner](ci/runner)，安装副本位于 `~/.local/share/framegen-actions/`，独立于仓库检出。更新仓库不会自动替换已安装的检查与清理脚本。
+
+```bash
+systemctl --user status framegen-actions.service
+journalctl --user -u framegen-actions.service -n 50
+```
 
 | target | 支持的 SoC | HTP | SDK |
 | --- | --- | --- | --- |
@@ -42,7 +51,7 @@ python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并�
 
 按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备不开放主界面播放入口。
 
-完整构建工作流只读仓库，不需要 NAS 凭证。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
+编译任务只读仓库，不需要 NAS 凭证。官方签名任务额外使用 `actions: write` 删除中间产物。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
 
 原生依赖和 Gradle 构建任务不接收签名密钥。签名任务在独立运行器中下载未签名 APK，临时解码密钥，调用 `apksigner` 签名并比对证书，结束时清理临时目录。
 

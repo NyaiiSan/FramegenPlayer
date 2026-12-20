@@ -85,3 +85,6 @@ jobs:
             build/out/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+      - name: Remove temporary APKs
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP"/framegen-sign.* "$GITHUB_WORKSPACE/build/out"

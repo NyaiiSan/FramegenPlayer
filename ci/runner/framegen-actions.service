@@ -1,0 +1,24 @@
+[Unit]
+Description=FrameGen Player GitHub Actions build runner
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/framegen-actions/runner
+Environment=HOME=%h/.local/share/framegen-actions/home
+Environment=FRAMEGEN_RUNNER_ROOT=%h/.local/share/framegen-actions
+Environment=FRAMEGEN_RUNNER_SDK=%h/.local/share/framegen-actions/sdk
+Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%h/.local/share/framegen-actions/guard.sh
+Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=%h/.local/share/framegen-actions/cleanup.sh
+UMask=0077
+NoNewPrivileges=yes
+ExecStartPre=%h/.local/share/framegen-actions/cleanup.sh
+ExecStart=%h/.local/share/framegen-actions/runner/bin/runsvc.sh
+ExecStopPost=%h/.local/share/framegen-actions/cleanup.sh
+Restart=always
+RestartSec=20
+TimeoutStopSec=90
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

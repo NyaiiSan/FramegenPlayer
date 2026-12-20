@@ -157,6 +157,18 @@ class HandoffTest(unittest.TestCase):
             self.assertEqual((out / folder / "file").read_bytes(), self.data)
 
     def test_local_build_cold_warm_and_forced(self):
+        with patch.dict(os.environ, FRAMEGEN_RUNNER_SDK=""):
+            self.check_builds(False)
+
+    def test_runner_uses_readonly_sdk_and_leaves_no_native_archive(self):
+        sdk = self.root / "runner-sdk"
+        (sdk / "licenses").mkdir(parents=True)
+        (sdk / "licenses/android-sdk-license").touch()
+        with patch.dict(os.environ, FRAMEGEN_RUNNER_SDK=str(sdk)):
+            self.check_builds(True)
+        self.assertFalse(list((self.root / "cache").glob("*.zip")))
+
+    def check_builds(self, runner):
         cache = self.root / "cache"
         cache.mkdir()
         for attempt, (target, force, cold) in enumerate((
@@ -172,6 +184,9 @@ class HandoffTest(unittest.TestCase):
                 self.assertEqual(args[:3], ["docker", "run", "--rm"])
                 self.assertIn("FRAMEGEN_GROUP=" + target, args)
                 self.assertNotIn("KEYSTORE", " ".join(args))
+                self.assertEqual("dev.framegen.runner=framegen-debian" in args, runner)
+                if runner:
+                    self.assertIn(f"{self.root / 'runner-sdk'}:/cache/sdk:ro", args)
                 calls.append(args)
                 if "ci/prepare.sh" in args:
                     self.assertIn("--inside-converter", args)
@@ -194,7 +209,7 @@ class HandoffTest(unittest.TestCase):
                     patch.object(os, "getgid", create=True, return_value=1000), \
                     patch.object(build_linux.subprocess, "run", side_effect=docker):
                 build_linux.build(work, cache, target, force)
-            self.assertEqual(any("ci/prepare.sh" in args for args in calls), cold)
+            self.assertEqual(any("ci/prepare.sh" in args for args in calls), runner or cold)
             self.assertIn("ci/check-unsigned.sh", calls[-1])
             self.assertEqual((work / "app/src/main/assets/anvil/model").read_text(), target)
             output = self.root / "build/out" / signing.name(target)

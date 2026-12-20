@@ -82,11 +82,17 @@ def build(work, cache, target, rebuild):
         raise ValueError("Unknown Android command-line tools version in depinfo.sh")
     print("Preparing Linux build image and Android SDK...", flush=True)
     builder = image(work, "Dockerfile.linux", "--build-arg", f"SDK_TOOLS={sdk.group(1)}")
+    runner_sdk = os.environ.get("FRAMEGEN_RUNNER_SDK")
+    if runner_sdk and not (Path(runner_sdk) / "licenses/android-sdk-license").is_file():
+        raise ValueError("Runner needs a provisioned Android SDK with accepted licenses")
     for folder in ("home", "sdk", "gradle"):
         (cache / folder).mkdir(exist_ok=True)
 
     def run(container, *cmd, env=(), interactive=False):
         opts = ["-it"] if interactive and sys.stdin.isatty() and sys.stdout.isatty() else []
+        if runner_sdk:
+            opts.extend(["--label", "dev.framegen.runner=framegen-debian",
+                         "-v", f"{runner_sdk}:/cache/sdk:ro"])
         for item in env:
             opts.extend(["-e", item])
         subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
@@ -103,7 +109,7 @@ def build(work, cache, target, rebuild):
     main = work / "app/src/main"
     archive = cache / f"{target}.zip"
     key = f"{target}:{builder}:{fingerprint}".encode()
-    cached = not rebuild and restore_native(main, archive, key)
+    cached = not runner_sdk and not rebuild and restore_native(main, archive, key)
     if cached:
         print(f"Reusing {target} native libraries and models", flush=True)
         run(builder, "bash", "ci/gradle.sh", ":app:testDefaultDebugUnitTest", ":app:assembleDefaultRelease")
@@ -119,7 +125,7 @@ def build(work, cache, target, rebuild):
             raise ValueError("Missing QAIRT SDK path")
         run(builder, "bash", "ci/build.sh", env=(qairt, "BUILD_UNSIGNED_RELEASE=1"))
     run(builder, "bash", "ci/check-unsigned.sh", APK)
-    if not cached:
+    if not runner_sdk and not cached:
         save_native(main, archive, key)
     output = ROOT / "build/out" / signing.name(target)
     output.parent.mkdir(parents=True, exist_ok=True)

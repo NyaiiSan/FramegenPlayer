@@ -3,6 +3,14 @@ name: FrameGen Android
 on:
   workflow_dispatch:
     inputs:
+      build_server:
+        description: 编译服务器（签名始终使用 GitHub 官方服务器）
+        type: choice
+        options:
+          - github-hosted
+          - framegen-debian
+        default: github-hosted
+        required: true
       target:
         description: "elite = Snapdragon 8 Elite / Gen 5, gen6 = Gen 6 / Gen 6 Pro"
         type: choice
@@ -21,23 +29,28 @@ jobs:
       github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
       github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
       github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
-    name: ARM64 · ${{ inputs.target }}
+    name: ARM64 · ${{ inputs.target }} · ${{ inputs.build_server }}
+    outputs:
+      unsigned_id: ${{ steps.transfer.outputs.artifact-id }}
     env:
       FRAMEGEN_GROUP: ${{ inputs.target }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.build_server == 'framegen-debian' && 'framegen-debian' || 'ubuntu-24.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        if: runner.environment == 'github-hosted'
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
       - name: Prepare Android SDK and NDK
+        if: runner.environment == 'github-hosted'
         run: bash ci/android-sdk.sh
       - name: Install native build dependencies
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf automake pkg-config libtool ninja-build gperf python3-venv nasm gettext clang-18 lld-18 libclang-rt-18-dev
@@ -45,20 +58,33 @@ jobs:
           "$RUNNER_TEMP/native/bin/pip" install 'meson==1.8.5' jinja2 markupsafe packaging
           echo "$RUNNER_TEMP/native/bin" >> "$GITHUB_PATH"
       - name: Compile release Kotlin and run tests before native build
+        if: runner.environment == 'github-hosted'
         run: |
           python3 -m unittest discover -s ci -p 'test_*.py'
           clang-18 -std=c11 -O2 -Wall -Werror -fsanitize=address,undefined ci/test_framegen.c -lm -o "$RUNNER_TEMP/test_framegen"
           "$RUNNER_TEMP/test_framegen"
           bash ci/gradle.sh --no-configuration-cache :app:compileDefaultReleaseKotlin :app:testDefaultDebugUnitTest
       - name: Build LSFG Hexagon and run host tests
+        if: runner.environment == 'github-hosted'
         run: bash ci/lsfg.sh
       - name: Compile ANVIL-S INT8 for selected Snapdragon devices
+        if: runner.environment == 'github-hosted'
         run: bash ci/prepare.sh
       - name: Build and check unsigned release APK
+        if: runner.environment == 'github-hosted'
         env:
           BUILD_UNSIGNED_RELEASE: "1"
         run: bash ci/build.sh
+      - name: Build unsigned APK in isolated Docker work directory
+        if: runner.environment == 'self-hosted'
+        run: |
+          : "${FRAMEGEN_RUNNER_SDK:?Missing dedicated Runner SDK}"
+          python3 ci/build_linux.py "$FRAMEGEN_GROUP" --rebuild
+          dest=app/build/outputs/apk/default/release
+          mkdir -p "$dest"
+          mv "build/out/FrameGen-$FRAMEGEN_GROUP-unsigned.apk" "$dest/app-default-arm64-v8a-release-unsigned.apk"
       - name: Transfer unsigned APK to signing job
+        id: transfer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned-${{ inputs.target }}-${{ github.run_id }}
@@ -66,6 +92,9 @@ jobs:
           path: app/build/outputs/apk/default/release/app-default-arm64-v8a-release-unsigned.apk
           if-no-files-found: error
           retention-days: 1
+      - name: Remove Debian build outputs even after cancellation
+        if: always() && runner.environment == 'self-hosted'
+        run: '"$FRAMEGEN_RUNNER_ROOT/cleanup.sh" outputs'
 
   sign:
     if: >-
@@ -74,6 +103,9 @@ jobs:
       github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
     environment: apk-signing
     needs: elite
+    permissions:
+      contents: read
+      actions: write # Remove this run's temporary unsigned artifact.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -96,6 +128,8 @@ jobs:
         with:
           name: unsigned-${{ inputs.target }}-${{ github.run_id }}
           path: ${{ runner.temp }}/unsigned
+      - name: Check unsigned package before loading signing secrets
+        run: bash ci/check-unsigned.sh "$RUNNER_TEMP/unsigned/app-default-arm64-v8a-release-unsigned.apk"
       - name: Sign and verify APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -117,3 +151,18 @@ jobs:
             build/out/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+      - name: Remove temporary APKs and unsigned transfer
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.elite.outputs.unsigned_id }}
+        run: |
+          rm -rf -- "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP"/framegen-sign.* "$GITHUB_WORKSPACE/build/out"
+          if [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
+            if [[ "$(gh api "$endpoint" --jq '.name')" == "unsigned-$FRAMEGEN_GROUP-$GITHUB_RUN_ID" ]]; then
+              gh api --method DELETE "$endpoint" || echo "::warning::Unsigned artifact will expire in one day"
+            else
+              echo "::warning::Could not verify temporary artifact. It will expire in one day."
+            fi
+          fi
