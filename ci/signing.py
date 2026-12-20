@@ -1,12 +1,18 @@
-"""Owner-only handoff of unsigned APKs through unpublished GitHub releases."""
+"""Owner-authorized unsigned APK handoff via a GitHub draft or public HTTPS."""
 import argparse
+from contextlib import closing, contextmanager
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import subprocess
 import sys
+from urllib.parse import urljoin, urlsplit
 import uuid
 
 REPO = "NyaiiSan/FramegenPlayer"
@@ -87,9 +93,73 @@ def find_asset(releases, filename, digest):
                      "Check the draft, filename, target and local SHA-256.")
 
 
+def validate_digest(digest):
+    check(re.fullmatch("[0-9a-f]{64}", digest), "Expected 64 lowercase SHA-256 characters")
+
+
+def public_endpoint(url):
+    check(url.isascii() and not re.search(r"[\x00-\x20\x7f\\]", url),
+          "Use a URL-encoded HTTPS link")
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    check(parsed.scheme == "https" and host and re.fullmatch(r"[a-z0-9.-]+", host)
+          and parsed.username is None and parsed.port in (None, 443) and not parsed.fragment,
+          "Use a public HTTPS URL on port 443 without credentials or fragments")
+    addresses = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    for *_, addr in addresses:
+        ip = ipaddress.IPv4Address(addr[0])
+        check(ip.is_global and not ip.is_multicast and str(ip) != "168.63.129.16",
+              "Non-public or platform address rejected")
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    return host, addresses[0][-1], path
+
+
+@contextmanager
+def open_https(host, address, path):
+    # Connect to the checked IP directly, preserving TLS hostname verification.
+    # No environment proxies, cookies, GitHub tokens or authorization headers.
+    context = ssl.create_default_context()
+    with closing(http.client.HTTPSConnection(host, timeout=30, context=context)) as conn:
+        with socket.create_connection(address, timeout=30) as raw:
+            conn.sock = context.wrap_socket(raw, server_hostname=host)
+        conn.request("GET", path, headers={"Connection": "close"})
+        with conn.getresponse() as response:
+            yield response
+
+
+def fetch_url(url, digest, destination):
+    validate_digest(digest)
+    for _ in range(6):
+        with open_https(*public_endpoint(url)) as response:
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.getheader("Location")
+                check(location, "Redirect has no destination")
+                url = urljoin(url, location)
+                continue
+            check(response.status == 200, f"APK download failed (HTTP {response.status})")
+            size = response.getheader("Content-Length")
+            if size is not None:
+                check(size.isdecimal() and 0 < int(size) <= MAX_BYTES, "Invalid APK size")
+            total = 0
+            actual = hashlib.sha256()
+            with destination.open("xb") as out:
+                while block := response.read(1024 * 1024):
+                    total += len(block)
+                    check(total <= MAX_BYTES, "APK exceeds 512 MiB")
+                    actual.update(block)
+                    out.write(block)
+            check(total and (size is None or int(size) == total) and actual.hexdigest() == digest,
+                  "Downloaded APK does not match the local build")
+            print(f"Verified local SHA-256 {digest}")
+            return
+    raise ValueError("Too many HTTPS redirects")
+
+
 def fetch(target, digest, destination):
     filename = name(target)
-    check(re.fullmatch("[0-9a-f]{64}", digest), "Expected 64 lowercase SHA-256 characters")
+    validate_digest(digest)
     check_repo()
     asset = find_asset(api(f"repos/{REPO}/releases?per_page=100"), filename, digest)
     endpoint = f"repos/{REPO}/releases/assets/{asset['id']}"
@@ -107,13 +177,22 @@ def fetch(target, digest, destination):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("upload", "fetch"))
+    parser.add_argument("command", choices=("upload", "fetch", "fetch-url"))
     parser.add_argument("target", choices=("elite", "gen6"), nargs="?", default="elite")
     args = parser.parse_args()
     try:
         if args.command == "upload":
             upload(args.target)
         else:
-            fetch(args.target, os.environ["EXPECTED_SHA256"], Path(os.environ["RUNNER_TEMP"]) / "unsigned.apk")
-    except (ValueError, OSError, subprocess.CalledProcessError, KeyError) as err:
+            destination = Path(os.environ["RUNNER_TEMP"]) / "unsigned.apk"
+            digest = os.environ["EXPECTED_SHA256"]
+            if args.command == "fetch-url":
+                fetch_url(os.environ["APK_URL"], digest, destination)
+            else:
+                fetch(args.target, digest, destination)
+    except (OSError, http.client.HTTPException) as err:
+        if args.command == "fetch-url":
+            sys.exit("HTTPS download failed. Check public access, DNS and TLS certificate.")
+        sys.exit(str(err))
+    except (ValueError, subprocess.CalledProcessError, KeyError) as err:
         sys.exit(str(err))

@@ -104,7 +104,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
         run: |
-          : "${ANDROID_KEYSTORE_BASE64:?Missing apk-signing secret ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
           bash ci/sign-release.sh "$RUNNER_TEMP/unsigned/app-default-arm64-v8a-release-unsigned.apk"
       - name: Save verified APK, certificate fingerprint and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

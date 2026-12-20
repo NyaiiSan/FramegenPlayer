@@ -11,9 +11,14 @@ on:
         default: elite
         required: true
       sha256:
-        description: SHA-256 from the local unsigned APK (64 lowercase hex digits)
+        description: 本机未签名 APK 的 SHA-256（64 位小写十六进制）
         type: string
         required: true
+      apk_url:
+        description: 公网 HTTPS 直链（可选，勿填凭证或私密链接，留空使用本仓库 Release 草稿）
+        type: string
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -21,7 +26,8 @@ jobs:
   sign:
     if: >-
       github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
-      github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
+      github.repository_owner_id == '122692574' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '122692574' &&
       github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
     environment: apk-signing
     runs-on: ubuntu-24.04
@@ -37,9 +43,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify repository, draft author, uploader and APK digest
+        if: inputs.apk_url == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/signing.py fetch "$FRAMEGEN_GROUP"
+      - name: Download public HTTPS APK and verify local digest
+        if: inputs.apk_url != ''
+        timeout-minutes: 5
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+        run: python3 ci/signing.py fetch-url "$FRAMEGEN_GROUP"
       - name: Check unsigned FrameGen release
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -59,7 +72,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
         run: |
-          : "${ANDROID_KEYSTORE_BASE64:?Missing apk-signing keystore}"
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
           apk="$RUNNER_TEMP/unsigned.apk"
           [[ "$(sha256sum "$apk" | cut -d' ' -f1)" == "$EXPECTED_SHA256" ]]
           bash ci/sign-release.sh "$apk"

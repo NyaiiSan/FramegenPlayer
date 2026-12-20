@@ -16,19 +16,20 @@ python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并�
 
 ### 首次启用签名
 
-1. 确认有原签名密钥和密码的离线备份。在仓库 **Settings → Environments** 创建 [`apk-signing` 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)。只允许选定的分支 `main`，不允许标签。Required reviewers 只指定 `NyaiiSan`，允许本人审批自己的运行，关闭管理员绕过。保护 `main`，限制修改工作流、脚本和仓库设置的权限。
-2. 将原来的 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD` 写入这个环境的 **Environment secrets**。确认备份和环境配置后，移除仓库级同名密钥及组织级授权。继续保留仓库级密钥会让其他有写权限的人有机会通过另一个工作流绕过环境审批。工作流文件本身无法设置这些保护规则。
-3. 将改动推送至默认分支 `main` 后，[手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)才会出现在 Actions 页面。两个工作流都只接受仓库 `NyaiiSan/FramegenPlayer`（ID `1501833943`）的所有者 `NyaiiSan`（ID `122692574`）从 `main` 新发起的运行。推送、PR 和标签不会启动构建。重试时使用 **Run workflow** 新建运行，禁止用 **Re-run jobs** 复用之前的授权。
+**直接复用已有的 Repository secrets。** 两个工作流都读取 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`。无需查看明文、重新录入或迁移。请保留原值，尤其在没有离线备份时。若 `apk-signing` 环境中存在同名 Secret，[环境值优先](https://docs.github.com/en/actions/reference/security/secrets)，请避免混用不同的密钥和密码。
+
+将改动推送至默认分支 `main` 后，[手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)才会出现在 Actions 页面。两个工作流都只接受仓库 `NyaiiSan/FramegenPlayer`（ID `1501833943`）的所有者 `NyaiiSan`（ID `122692574`）从 `main` 新发起的运行。推送、PR 和标签不会启动构建。重试时使用 **Run workflow** 新建运行，禁止用 **Re-run jobs** 复用之前的授权。
+
+**注意仓库写权限。** 仓库级 Secrets 也可被其他工作流引用。只向可信人员授予写权限并保护 `main`。可在 **Settings → Environments → [apk-signing](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)** 限制分支为 `main`、只允许 `NyaiiSan` 审批并允许本人审批自己的运行。该设置只保护引用此环境的任务。若要隔离其他工作流，需要将签名密钥仅保存在受保护的环境中。有可靠离线备份时才考虑迁移，先验证签名指纹一致，再考虑移除仓库级副本。
 
 ### 上传、审批和下载
 
-[手动运行表单](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputsinput_idtype)没有文件上传项。上传脚本在同一仓库创建一份未发布的 Release 草稿，上传 APK，向 [FrameGen Sign only](.github/workflows/sign-only.yml) 传入芯片组和本地 SHA-256。若已上传成功，重试无需重新上传。也可以全程使用网页。
+打开 **Actions → [FrameGen Sign only](.github/workflows/sign-only.yml) → Run workflow**，选 `main` 和对应的 `target`。在 `sha256` 填写本机 `.apk.sha256` 文件中前 64 位小写十六进制字符，也可以在本机运行 `sha256sum build/out/FrameGen-elite-unsigned.apk` 获取。务必使用本机构建文件的摘要，不能直接照抄下载站提供的值。
 
-1. 在 **Releases → Draft a new release** 附加原名 `FrameGen-elite-unsigned.apk` 或 `FrameGen-gen6-unsigned.apk`，保存草稿，切勿发布。若脚本已创建草稿，跳过这一步。
-2. 在 **Actions → FrameGen Sign only → Run workflow** 选择 `main` 和对应的 `target`，填写本机校验文件里的 64 位小写 SHA-256。不要使用别人提供的值。
-3. 审批前核对运行对应的工作流、提交、账号和摘要。运行成功后在 **Artifacts** 下载 `FrameGen-<target>-signed-<编号>`，解压并运行 `sha256sum -c SHA256SUMS`，核对 `SIGNING_CERT.txt` 后安装 `FrameGen-<target>-release.apk`。签名产物保留 7 天，公开仓库的产物可能被其他人下载。用完请手动删除草稿。
+- **填写 `apk_url`**。提供可以匿名访问的公网 HTTPS 直链，要求有效证书、IPv4、443 端口、文件不超过 512 MiB，最多五次跳转。表单输入可能公开，勿填写密码、令牌或私密链接。下载时不发送 GitHub 凭证。此模式核验触发账号和本地文件摘要，无法验证第三方网站的上传账号。
+- **留空 `apk_url`**。使用本仓库的 Release 草稿，额外核对草稿作者和[附件上传人](https://docs.github.com/en/rest/releases/assets)。`--sign` 和 `ci/signing.py upload` 已自动上传并发起运行。也可在 **Releases → Draft a new release** 附加原名 `FrameGen-elite-unsigned.apk` 或 `FrameGen-gen6-unsigned.apk`，保存草稿，切勿发布。GitHub [只向有推送权限的调用方列出草稿](https://docs.github.com/en/rest/releases/releases#list-releases)，因此任务申请 `contents: write`。脚本检索最近 100 条 Release，按附件 ID 下载。用完请手动删除草稿。
 
-GitHub [只向有推送权限的调用方列出草稿](https://docs.github.com/en/rest/releases/releases#list-releases)，所以仅签名任务申请 `contents: write`。下载脚本只读取本仓库最近 100 条 Release 中的草稿，检查创建人、[附件上传人和摘要](https://docs.github.com/en/rest/releases/assets)，按附件 ID 下载后再次核对大小和 SHA-256。签名前检查包名、调试标志、对齐、已有签名、原生库和芯片模型。它不会执行 APK、运行 Gradle 或从用户输入的 URL 下载文件。这些检查证明上传账号和文件一致性，不能证明本地代码与远端提交相同。
+若设置了环境审批，审批前核对工作流、提交、账号和摘要。两种模式均先校验下载内容、包名、调试标志、对齐、已有签名、原生库和芯片模型，再签名。不执行 APK 或运行 Gradle。运行成功后在 **Artifacts** 下载 `FrameGen-<target>-signed-<编号>`，解压并运行 `sha256sum -c SHA256SUMS`，核对 `SIGNING_CERT.txt` 后安装 `FrameGen-<target>-release.apk`。签名产物保留 7 天，公开仓库的产物可能被其他人下载。
 
 ## 备用的 GitHub 完整构建
 

@@ -1,14 +1,24 @@
 """Offline checks. Never contact GitHub or use a signing key."""
 from copy import deepcopy
+from contextlib import nullcontext
 import hashlib
+import io
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import build_linux
 import signing
+
+
+def response(status, data=b"", **headers):
+    return nullcontext(Mock(status=status, getheader=headers.get, read=io.BytesIO(data).read))
+
+
+def resolved(ip):
+    return [(None, None, None, None, (ip, 443))]
 
 
 class HandoffTest(unittest.TestCase):
@@ -56,6 +66,47 @@ class HandoffTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     signing.fetch("elite", self.digest, self.file)
                 gh.assert_not_called()
+
+    @patch("signing.socket.getaddrinfo", return_value=resolved("1.1.1.1"))
+    def test_url_download_and_redirect(self, dns):
+        replies = [response(302, Location="https://cdn.example.org/asset?raw=1"),
+                   response(200, self.data, **{"Content-Length": str(len(self.data))})]
+        with patch.object(signing, "open_https", side_effect=replies) as download, \
+                patch.object(signing, "gh") as gh:
+            signing.fetch_url("https://files.example.org/video.apk", self.digest, self.file)
+            gh.assert_not_called()
+            self.assertEqual(dns.call_count, 2)
+            download.assert_called_with("cdn.example.org", ("1.1.1.1", 443), "/asset?raw=1")
+            self.assertEqual(self.file.read_bytes(), self.data)
+
+    def test_reject_bad_url_before_network(self):
+        with patch("signing.socket.getaddrinfo") as dns:
+            for url in ("http://example.org", "file:///etc/passwd", "https://user:p@host",
+                        "https://host:8080/file", "https://[::1]/file", "https://host/\n"):
+                with self.subTest(url=url), self.assertRaises(ValueError):
+                    signing.fetch_url(url, self.digest, self.file)
+            with self.assertRaises(ValueError):
+                signing.fetch_url("https://example.org/file", "", self.file)
+            dns.assert_not_called()
+
+    def test_reject_nonpublic_redirects(self):
+        for ip in ("127.0.0.1", "10.0.0.2", "169.254.169.254", "168.63.129.16", "224.0.0.1"):
+            with self.subTest(ip=ip), \
+                    patch("signing.socket.getaddrinfo", side_effect=[resolved("1.1.1.1"), resolved(ip)]), \
+                    patch.object(signing, "open_https", return_value=response(307, Location="/next")) as get:
+                with self.assertRaises(ValueError):
+                    signing.fetch_url("https://example.org/file", self.digest, self.file)
+                get.assert_called_once()
+
+    @patch("signing.socket.getaddrinfo", return_value=resolved("1.1.1.1"))
+    def test_reject_wrong_url_payload(self, dns):
+        for reply in (response(404), response(200, b"wrong"), response(200, self.data + b"x"),
+                      response(200, self.data, **{"Content-Length": "2"}), response(200, b""),
+                      response(301, Location="http://example.org/download"), response(302, Location="/loop")):
+            with patch.object(signing, "open_https", return_value=reply), \
+                    patch.object(signing, "MAX_BYTES", len(self.data)), self.assertRaises(ValueError):
+                signing.fetch_url("https://example.org/file", self.digest, self.file)
+            self.file.unlink(missing_ok=True)
 
     def test_download_checks_bytes(self):
         for data in (b"X" + self.data[1:], self.data):
