@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
     free(dll);
     printf("model decode: rc=%d %s\n", rc, why);
     const int times[] = {1,3, 2,3, 1,4, 3,4};
-    for (int w = 1024; !rc && w <= 1536; w += 512) {
+    for (int w = 1024; !rc && w <= 1536; w += 256) {
         uint8_t* blob = NULL;
         size_t len = 0;
         rc = lsfg_npu_model_pack(model, w, w*9/16, times, 4, &blob, &len, why, sizeof why);

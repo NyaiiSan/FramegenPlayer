@@ -6,9 +6,10 @@ internal enum class FrameGenBackend(val lsfg: Boolean, val gpu: Boolean) {
     LSFG_NPU(true, false),
     LSFG_GPU(true, true);
 
-    fun filter(mult: Int): String {
+    fun filter(mult: Int, flowWidth: Int = 1280): String {
         require(mult in 2..4)
-        return "@framegen:anvil=mult=$mult:lsfg=${if (lsfg) "yes" else "no"}:gpu=${if (gpu) "yes" else "no"}"
+        val flow = if (lsfg) ":flow=$flowWidth" else ""
+        return "@framegen:anvil=mult=$mult:lsfg=${if (lsfg) "yes" else "no"}:gpu=${if (gpu) "yes" else "no"}$flow"
     }
 }
 

@@ -77,6 +77,7 @@
     <string name="pref_frame_generation_hardware_title">ANVIL 补帧硬件</string>
 
     <string name="pref_lsfg_hardware_title">LSFG 补帧硬件</string>
+    <string name="pref_lsfg_flow_title">LSFG 运动估计精度（1080p）</string>
     <string name="pref_peak_refresh_title">补帧时优先最高刷新率</string>
     <string name="pref_peak_refresh_summary">开启后，2× 等低倍率也会申请当前分辨率下的最高刷新率，可能增加耗电。关闭时，目标超过 60 帧会自动申请合适的高刷模式。</string>
 

@@ -66,7 +66,7 @@ struct lsfg_gpu {
         return true;
     }
 
-    bool init(const char *dll) {
+    bool init(const char *dll, uint32_t flow_width) {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.apiVersion = VK_API_VERSION_1_3;
@@ -150,7 +150,9 @@ struct lsfg_gpu {
         lsfg::LsfgShaders shaders(owner, dll, f12.shaderFloat16,
             use12.vulkanMemoryModel && enabled.shaderStorageImageWriteWithoutFormat);
         if (!shaders.IsValid()) return false;
-        chain = std::make_unique<lsfg::LsfgChain>(owner, shaders, extent, lsfg::LSFG_DEFAULT_FORMAT, 0.8f);
+        const VkExtent2D flow{flow_width, flow_width * 9 / 16};
+        chain = std::make_unique<lsfg::LsfgChain>(owner, shaders, extent, lsfg::LSFG_DEFAULT_FORMAT,
+                                                  float(flow_width) / extent.width, flow);
         if (!chain->Valid() || !allocate(planes[0], true)) return false;
         for (unsigned i = 0; i < generations; ++i) {
             targets[i] = lsfg::LsfgImage(owner, extent);
@@ -213,14 +215,14 @@ struct lsfg_gpu {
     }
 };
 
-lsfg_gpu *lsfg_gpu_open(const char *dll, int w, int h, int mult) {
+lsfg_gpu *lsfg_gpu_open(const char *dll, int w, int h, int mult, int flow_width) {
     if (!dll || mult < 2 || mult > 4 || !((w == 1280 && h == 720) || (w == 1920 && h == 1080)))
         return nullptr;
     try {
         auto g = std::make_unique<lsfg_gpu>();
         g->extent = {uint32_t(w), uint32_t(h)};
         g->generations = mult - 1;
-        if (g->init(dll)) return g.release();
+        if (g->init(dll, flow_width)) return g.release();
     } catch (...) {}
     return nullptr;
 }

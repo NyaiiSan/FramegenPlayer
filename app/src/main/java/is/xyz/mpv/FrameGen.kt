@@ -45,6 +45,12 @@ internal object FrameGen {
     const val LSFG = "framegen_lsfg"
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
+    fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)
+        .getString("framegen_lsfg_flow", "1280")) {
+        "1024" -> 1024
+        "1536" -> 1536
+        else -> 1280
+    }
     // Older versions only checked shader resources, not device initialization.
     private const val LSFG_FEATURES = "lsfg_dll_features_v3"
     fun dll(ctx: Context) = File(ctx.noBackupFilesDir, "Lossless.dll")
@@ -59,7 +65,7 @@ internal object FrameGen {
         .getDefaultSharedPreferences(ctx).getString(LSFG_HARDWARE, FrameGenHardware.NPU.value)))
 
     private fun probe(ctx: Context, path: String) =
-        MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath)
+        MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath, flowWidth(ctx))
 
     fun needsCheck(ctx: Context) = dll(ctx).isFile &&
         !PreferenceManager.getDefaultSharedPreferences(ctx).contains(LSFG_FEATURES)
@@ -88,7 +94,7 @@ internal object FrameGen {
         if (file.exists() && !file.delete()) return false
         PreferenceManager.getDefaultSharedPreferences(ctx).edit()
             .remove(LSFG_FEATURES).putBoolean(LSFG, false).apply()
-        MPVLib.probeLsfg(null, null, null)
+        MPVLib.probeLsfg(null, null, null, 0)
         return params(ctx).deleteRecursively()
     }
 

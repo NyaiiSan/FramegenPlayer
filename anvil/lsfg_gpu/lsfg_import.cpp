@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "lsfg_dll.h"
 #include "../filter/lsfg_gpu.h"
+#include "../filter/lsfg_pipeline.h"
 // lsfg_npu.h declares client functions outside the local service's C linkage guard.
 extern "C" {
 #include "lsfg_npu_local.h"
@@ -10,16 +11,16 @@ extern "C" {
 #include <thread>
 
 namespace {
-// Same 80% flow resolution as the 1080p video adapter. Opening the local
+// Same flow resolution as the 1080p video adapter. Opening the local
 // service also fits and caches the model under its content key, not its path.
-bool prepareNpu(const char *dll, const char *dsp, const char *params) {
+bool prepareNpu(const char *dll, const char *dsp, const char *params, int flow) {
     if (!dsp || !params) return false;
     lsfg_npu_local_config cfg;
     lsfg_npu_local_config_init(&cfg);
     cfg.dsp_dir = dsp;
     cfg.params_dir = params;
     cfg.dll_path = dll;
-    auto *client = lsfg_npu_local_open(&cfg, 1536, 864);
+    auto *client = lsfg_npu_local_open(&cfg, flow, flow * 9 / 16);
     if (!client) return false;
     using namespace std::chrono;
     const auto deadline = steady_clock::now() + seconds(60);
@@ -36,7 +37,8 @@ bool prepareNpu(const char *dll, const char *dsp, const char *params) {
 // Import worker only. Validate both backends before replacing the private DLL.
 // Create pipelines but never execute DLL code or dispatch shaders during import.
 extern "C" JNIEXPORT jint JNICALL
-Java_is_xyz_mpv_MPVLib_probeLsfg(JNIEnv* env, jobject, jstring path, jstring dsp, jstring params) {
+Java_is_xyz_mpv_MPVLib_probeLsfg(JNIEnv* env, jobject, jstring path, jstring dsp, jstring params,
+                                jint requestedWidth) {
     if (!path) {
         lsfg::clearTranslationCache();
         return 0;
@@ -48,10 +50,11 @@ Java_is_xyz_mpv_MPVLib_probeLsfg(JNIEnv* env, jobject, jstring path, jstring dsp
     jint result = 0;
     try {
         result = lsfg::inspectDll(name);
-        if ((result & lsfg::NpuCandidate) && !prepareNpu(name, dir, cache))
+        const int flow = lsfg_flow_width(1920, requestedWidth);
+        if ((result & lsfg::NpuCandidate) && !prepareNpu(name, dir, cache, flow))
             result = (result & ~lsfg::NpuCandidate) | lsfg::NpuInitFailed;
         if (result & lsfg::Gpu) {
-            auto* gpu = lsfg_gpu_open(name, 1920, 1080, 2);
+            auto* gpu = lsfg_gpu_open(name, 1920, 1080, 2, flow);
             if (!gpu) result = (result & ~lsfg::Gpu) | lsfg::GpuInitFailed;
             lsfg_gpu_close(gpu);
         }

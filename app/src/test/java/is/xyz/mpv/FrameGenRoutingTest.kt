@@ -49,8 +49,12 @@ class FrameGenRoutingTest {
             val prefix = "@framegen:anvil=mult=$mult:"
             assertEquals(prefix + "lsfg=no:gpu=no", FrameGenBackend.ANVIL_NPU.filter(mult))
             assertEquals(prefix + "lsfg=no:gpu=yes", FrameGenBackend.ANVIL_GPU.filter(mult))
-            assertEquals(prefix + "lsfg=yes:gpu=no", FrameGenBackend.LSFG_NPU.filter(mult))
-            assertEquals(prefix + "lsfg=yes:gpu=yes", FrameGenBackend.LSFG_GPU.filter(mult))
+            assertEquals(prefix + "lsfg=yes:gpu=no:flow=1280", FrameGenBackend.LSFG_NPU.filter(mult))
+            assertEquals(prefix + "lsfg=yes:gpu=yes:flow=1280", FrameGenBackend.LSFG_GPU.filter(mult))
+            for (width in listOf(1024, 1280, 1536)) {
+                for (backend in FrameGenBackend.entries)
+                    assertEquals(backend.lsfg, backend.filter(mult, width).endsWith(":flow=$width"))
+            }
         }
     }
 }

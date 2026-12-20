@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Build both halves of the same GPL-3.0 LSFG revision. No DLL is distributed.
 set -euo pipefail
+clang-18 -std=c11 -D_POSIX_C_SOURCE=200809L -pthread -Wall -Werror -fsanitize=address,undefined \
+    ci/test_lsfg_queue.c -o /tmp/test_lsfg_queue
+/tmp/test_lsfg_queue
 revision=984b772a1bc525eb90775a46e47ee87dd926b3db
 src="$PWD/.local/ci/lsfg"
 assets="$PWD/app/src/main/assets/lsfg"

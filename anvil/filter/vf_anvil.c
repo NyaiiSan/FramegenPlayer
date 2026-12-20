@@ -54,6 +54,7 @@
 #include "framegen.h"
 #include "fg_counters.h"
 #include "lsfg_video.h"
+#include "lsfg_queue.h"
 
 // QNN headers (compile-time types only; runtime via dlopen)
 #include "QNN/QnnInterface.h"
@@ -2191,13 +2192,15 @@ enum anvil_state {
     STATE_HAVE_CURR,     // interpolated already output, output stored curr next
 };
 
-struct fg_opts { int mult; bool lsfg; bool gpu; };
+struct fg_opts { int mult, flow; bool lsfg; bool gpu; };
 
 struct priv {
     int mult, next, count, emitted, estimated;
     bool lsfg;
     bool gpu, lsfg_failed;
     struct lsfg_video service;
+    struct lsfg_queue queue;
+    int flow;
     struct mp_image *generated[3];
     enum anvil_state state;
     struct mp_image_pool *input_pool;
@@ -3130,9 +3133,100 @@ static bool prepare_input(struct priv *p, struct mp_frame *frame)
     return true;
 }
 
+static bool prepare_video(struct mp_filter *f, struct mp_frame *frame)
+{
+    struct priv *p = f->priv;
+    struct mp_image *mpi = frame->data;
+    p->frame_count++;
+    int W = mpi->w, H = mpi->h;
+    bool size_ok = (W == 1920 && H == 1080) || (p->lsfg && W == 1280 && H == 720);
+    bool hdr = mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
+               mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
+               mpi->params.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION ||
+               mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_PQ ||
+               mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_HLG;
+    bool bypass = atomic_load(&fg_stats.fast) || !size_ok || mpi->nominal_fps > 31 ||
+                  (mpi->fields & MP_IMGFIELD_INTERLACED) || hdr || p->input_failed;
+    if (!bypass && !prepare_input(p, frame)) {
+        p->input_failed = true;
+        MP_WARN(f, "FrameGen: input conversion failed (%s)\n", mp_imgfmt_to_name(mpi->imgfmt));
+        bypass = true;
+    }
+    return !bypass;
+}
+
+static bool valid_pair(struct mp_image *prev, struct mp_image *mpi)
+{
+    return prev && prev->w == mpi->w && prev->h == mpi->h &&
+        mpi->pts != MP_NOPTS_VALUE && prev->pts != MP_NOPTS_VALUE &&
+        mpi->pts > prev->pts && mpi->pts - prev->pts <= 0.1 &&
+        !fg_cut(prev->planes[0], prev->stride[0], mpi->planes[0], mpi->stride[0], mpi->w, mpi->h);
+}
+
+// This runs on the LSFG worker. Only its output batch crosses back to mpv.
+// Keep the previous source here, independent of how many outputs the VO consumed.
+static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
+{
+    struct priv *p = f->priv;
+    struct lsfg_video *v = &p->service;
+    double start = lsfg_now_ms();
+    if (b->original.type != MP_FRAME_VIDEO || p->lsfg_failed ||
+        !prepare_video(f, &b->original)) {
+        mp_image_unrefp(&p->prev);
+        lsfg_discontinuity(v);
+        return;
+    }
+    struct mp_image *cur = b->original.data;
+    bool pair = valid_pair(p->prev, cur);
+    if (!pair) lsfg_discontinuity(v);
+    int flow = lsfg_flow_width(cur->w, p->flow);
+    int n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow)
+                   : lsfg_generate(v, cur, p->mult, b->out, flow);
+    if (n < 0 || !pair) {
+        for (int i = 0; i < 3; ++i) mp_image_unrefp(&b->out[i]);
+        if (n < 0) {
+            lsfg_release(v);
+            p->lsfg_failed = true;
+            MP_WARN(f, "LSFG %s: unavailable, check DLL and device support\n",
+                    p->gpu ? "Vulkan" : "Tier 2");
+        }
+    } else if (n > 0) {
+        b->count = n;
+        for (int i = 0; i < n; i++) {
+            b->out[i]->pts = fg_time(p->prev->pts, cur->pts, i + 1, p->mult);
+            b->out[i]->pkt_duration = (cur->pts - p->prev->pts) / p->mult;
+            b->out[i]->nominal_fps = cur->nominal_fps;
+        }
+        b->input_number = p->frame_count;
+        double elapsed = lsfg_now_ms() - start;
+        v->sum_ms += elapsed;
+        v->peak_ms = fmax(v->peak_ms, elapsed);
+        if (++v->samples == 24) {
+            MP_INFO(f, "FrameGen: LSFG x%d timing %.1f %.1f\n", p->mult,
+                    v->sum_ms / v->samples, v->peak_ms);
+            MP_INFO(f, "LSFG[%s]: flow=%d total=%.1fms input=%.1f wait=%.1f dsp=%.1f output=%.1f overlapped=%d\n",
+                    p->gpu ? "Vulkan" : "Hexagon", flow, elapsed, v->last_input_ms,
+                    v->last_rpc_ms, v->last_dsp_ms, v->last_output_ms, v->last_overlaps);
+            v->sum_ms = v->peak_ms = 0;
+            v->samples = 0;
+        }
+    }
+    mp_image_unrefp(&p->prev);
+    p->prev = mp_image_new_ref(cur);
+}
+
 static void f_process(struct mp_filter *f)
 {
     struct priv *p = f->priv;
+    if (p->lsfg) {
+        if (!p->queue.started) {
+            mp_pin_transfer_data(f->ppins[1], f->ppins[0]);
+        } else if (lsfg_pump(&p->queue) && (++p->emitted == 1 || p->emitted % 60 == 0)) {
+            MP_INFO(f, "FrameGen: LSFG x%d emitted=%d input=%d\n",
+                    p->mult, p->emitted, p->queue.front.input_number);
+        }
+        return;
+    }
     // Do not read another input until all synthetic timestamps and the real
     // frame have left the filter. This also drains the last pair before EOF.
     if (p->state != STATE_NEED_INPUT) {
@@ -3155,8 +3249,8 @@ static void f_process(struct mp_filter *f)
             out->nominal_fps = curr->nominal_fps;
             mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, out));
             if (++p->emitted == 1 || p->emitted % 60 == 0)
-                MP_INFO(f, "FrameGen: %s x%d emitted=%d input=%d estimated=%d\n",
-                        p->lsfg ? "LSFG" : "ANVIL", p->mult, p->emitted,
+                MP_INFO(f, "FrameGen: ANVIL x%d emitted=%d input=%d estimated=%d\n",
+                        p->mult, p->emitted,
                         p->frame_count, p->estimated);
             return;
         }
@@ -3170,69 +3264,14 @@ static void f_process(struct mp_filter *f)
     }
     if (!mp_pin_can_transfer_data(f->ppins[1], f->ppins[0])) return;
     struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
-    if (frame.type != MP_FRAME_VIDEO) {
+    if (frame.type != MP_FRAME_VIDEO || !prepare_video(f, &frame)) {
         mp_image_unrefp(&p->prev);
-        lsfg_discontinuity(&p->service);
         mp_pin_in_write(f->ppins[1], frame);
         return;
     }
     struct mp_image *mpi = frame.data;
-    p->frame_count++;
     int W = mpi->w, H = mpi->h;
-    bool size_ok = (W == 1920 && H == 1080) || (p->lsfg && W == 1280 && H == 720);
-    bool hdr = mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
-               mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
-               mpi->params.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION ||
-               mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_PQ ||
-               mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_HLG;
-    bool bypass = atomic_load(&fg_stats.fast) || !size_ok || mpi->nominal_fps > 31 ||
-                  (mpi->fields & MP_IMGFIELD_INTERLACED) || hdr || p->input_failed;
-    if (!bypass && !prepare_input(p, &frame)) {
-        p->input_failed = true;
-        MP_WARN(f, "FrameGen: input conversion failed (%s)\n", mp_imgfmt_to_name(mpi->imgfmt));
-        bypass = true;
-    }
-    if (bypass) {
-        mp_image_unrefp(&p->prev);
-        lsfg_discontinuity(&p->service);
-        mp_pin_in_write(f->ppins[1], frame);
-        return;
-    }
-    mpi = frame.data;
-    bool pair = p->prev && p->prev->w == W && p->prev->h == H &&
-        mpi->pts != MP_NOPTS_VALUE && p->prev->pts != MP_NOPTS_VALUE &&
-        mpi->pts > p->prev->pts && mpi->pts - p->prev->pts <= 0.1 &&
-        !fg_cut(p->prev->planes[0], p->prev->stride[0], mpi->planes[0], mpi->stride[0], W, H);
-    if (p->lsfg) {
-        if (!pair) lsfg_discontinuity(&p->service);
-        if (p->lsfg_failed) goto passthrough;
-        int n = p->gpu
-            ? lsfg_generate_gpu(&p->service, mpi, p->mult, p->generated)
-            : lsfg_generate(&p->service, mpi, p->mult, p->generated, get_time_ms());
-        if (n > 0 && pair) {
-            if (p->gpu && p->frame_count % p->log_interval == 0)
-                MP_INFO(f, "LSFG[Vulkan]: total=%.1fms\n", p->service.last_total_ms);
-            if (!p->gpu && p->frame_count % p->log_interval == 0)
-                MP_INFO(f, "LSFG[Hexagon]: total=%.1fms input=%.1f rpc=%.1f dsp=%.1f output=%.1f overlapped=%d\n",
-                        p->service.last_total_ms, p->service.last_input_ms,
-                        p->service.last_rpc_ms, p->service.last_dsp_ms,
-                        p->service.last_output_ms, p->service.last_overlaps);
-            p->stored_curr = frame;
-            p->count = n;
-            p->state = STATE_HAVE_CURR;
-            mp_filter_internal_mark_progress(f);
-            return;
-        }
-        clear_outputs(p);
-        if (n < 0) {
-            lsfg_release(&p->service);
-            // Let Kotlin activate the user's ANVIL preference on failure.
-            p->lsfg_failed = true;
-            MP_WARN(f, "LSFG %s: unavailable, check DLL and device support\n",
-                    p->gpu ? "Vulkan" : "Tier 2");
-        }
-        goto passthrough;
-    }
+    bool pair = valid_pair(p->prev, mpi);
     if (!pair) goto passthrough;
 
     // Initialize QNN on first frame. The GPU backend never loads the vendor NPU
@@ -3333,6 +3372,9 @@ passthrough:
 static void f_reset(struct mp_filter *f)
 {
     struct priv *p = f->priv;
+    lsfg_queue_reset(&p->queue, false);
+    p->service.sum_ms = p->service.peak_ms = 0;
+    p->service.samples = 0;
     // Drain any in-flight HTP work before resetting
     for (int s = 0; s < 2; s++) {
         if (p->pend[s].active) {
@@ -3353,6 +3395,7 @@ static void f_reset(struct mp_filter *f)
 static void f_destroy(struct mp_filter *f)
 {
     struct priv *p = f->priv;
+    lsfg_queue_reset(&p->queue, true);
     // Drain any in-flight HTP work
     for (int s = 0; s < 2; s++) {
         if (p->pend[s].active) {
@@ -3408,6 +3451,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     const struct fg_opts *opts = options;
     p->input_pool = mp_image_pool_new(f);
     p->mult = opts->mult;
+    p->flow = opts->flow;
     p->lsfg = opts->lsfg;
     p->gpu = opts->gpu;
     talloc_free(options);
@@ -3422,6 +3466,10 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     mp_filter_add_pin(f, MP_PIN_IN, "in");
     mp_filter_add_pin(f, MP_PIN_OUT, "out");
 
+    if (p->lsfg && !lsfg_queue_start(&p->queue, f, lsfg_run_batch))
+        MP_WARN(f, "LSFG %s: unavailable, could not start worker\n",
+                p->gpu ? "Vulkan" : "Tier 2");
+
     MP_INFO(f, "ANVIL VFI: %s x%d\n",
             p->lsfg ? (p->gpu ? "LSFG Vulkan" : "LSFG Tier 2") : p->gpu ? "GPU" : "NPU", p->mult);
     return f;
@@ -3430,6 +3478,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
 #define OPT_BASE_STRUCT struct fg_opts
 static const m_option_t fg_fields[] = {
     {"mult", OPT_INT(mult), M_RANGE(2, 4)},
+    {"flow", OPT_INT(flow), M_RANGE(1024, 1536)},
     {"lsfg", OPT_BOOL(lsfg)},
     {"gpu", OPT_BOOL(gpu)},
     {0}
@@ -3440,7 +3489,7 @@ const struct mp_user_filter_entry vf_anvil = {
         .description = "ANVIL video frame interpolation",
         .name = "anvil",
         .priv_size = sizeof(struct fg_opts),
-        .priv_defaults = &(const struct fg_opts){ .mult = 2, .lsfg = false, .gpu = false },
+        .priv_defaults = &(const struct fg_opts){ .mult = 2, .flow = 1280, .lsfg = false, .gpu = false },
         .options = fg_fields,
     },
     .create = f_create,

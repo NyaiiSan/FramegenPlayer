@@ -104,6 +104,9 @@ class BuildTest(unittest.TestCase):
                          (register_filter.SOURCE / "fg_input.h").read_bytes())
         self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 6)
         self.assertTrue((mpv / "video/filter/lsfg_pipeline.h").is_file())
+        for header in ("lsfg_queue.h", "lsfg_color.h"):
+            self.assertEqual((mpv / "video/filter" / header).read_bytes(),
+                             (register_filter.SOURCE / header).read_bytes())
         for name in ("video.cpp", "lsfg_chain.cpp", "lsfg_generate.cpp", "lsfg_dll.cpp"):
             self.assertEqual((mpv / "meson.build").read_text().count("video/lsfg_gpu/" + name), 1)
             self.assertTrue((mpv / "video/lsfg_gpu" / name).is_file())

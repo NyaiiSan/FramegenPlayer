@@ -8,6 +8,11 @@
 enum { W = 96, H = 72 };
 int main(void)
 {
+    for (int width = 1024; width <= 1536; width += 256) {
+        assert(lsfg_flow_width(1280, width) == 1024);
+        assert(lsfg_flow_width(1920, width) == width);
+    }
+    assert(lsfg_flow_width(1920, 0) == 1280);
     uint8_t a[W*H], b[W*H], mid[W*H], out[W*H];
     float fx[W*H], fy[W*H];
     memset(a, 16, sizeof(a));

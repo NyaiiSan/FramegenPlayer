@@ -182,6 +182,16 @@
         <item>npu</item>
         <item>gpu</item>
     </string-array>
+    <string-array name="lsfg_flow_entries">
+        <item>Performance · 1024 × 576</item>
+        <item>Balanced · 1280 × 720</item>
+        <item>Quality · 1536 × 864</item>
+    </string-array>
+    <string-array name="lsfg_flow_values" translatable="false">
+        <item>1024</item>
+        <item>1280</item>
+        <item>1536</item>
+    </string-array>
     <string-array name="lsfg_hardware_entries">
         <item>NPU · Hexagon Tier 2 (recommended)</item>
         <item>GPU · LSFG Vulkan (experimental)</item>

@@ -770,7 +770,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             ).joinToString("   ")
             binding.statsTextView.text = listOfNotNull(
                 meter.sample(data, SystemClock.elapsedRealtime()) + "   丢帧 $drops",
-                info, player.refreshDetails(),
+                info, lsfgTiming, player.refreshDetails(),
             ).joinToString("\n")
             fadeHandler.postDelayed(this, 1000)
         }
@@ -1377,6 +1377,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var lsfgFailed = false
     private var activeMult = 1
     private var activeBackend: FrameGenBackend? = null
+    private var activeFlowWidth = 0
+    private var lsfgTiming: String? = null
     private val activeLsfg get() = activeBackend?.lsfg == true
     private val activeGpu get() = activeBackend?.gpu == true
     private var failedMode: FrameGenBackend? = null
@@ -1398,6 +1400,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             eventUiHandler.post {
                 if (isDestroyed || isFinishing || activeMult == 1) return@post
                 when {
+                    activeLsfg && text.contains("FrameGen: LSFG x$activeMult timing ") -> {
+                        val timings = text.substringAfter(" timing ").trim().split(' ')
+                        if (timings.size == 2)
+                            lsfgTiming = "每组补帧 平均 ${timings[0]} ms   峰值 ${timings[1]} ms"
+                    }
                     text.contains("FrameGen: input conversion failed") -> {
                         vfiDecoder.conversionFailed(player.hwdecActive)
                         updateVfi()
@@ -1473,12 +1480,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
-        if (mult != activeMult || backend != activeBackend) {
+        val flowWidth = if (backend?.lsfg == true) FrameGen.flowWidth(this) else 0
+        if (mult != activeMult || backend != activeBackend || flowWidth != activeFlowWidth) {
             if (activeBackend != null) MPVLib.command(arrayOf("vf", "remove", "@framegen"))
             activeMult = mult
             activeBackend = backend
+            activeFlowWidth = flowWidth
+            lsfgTiming = null
             generating = false
-            if (backend != null) MPVLib.command(arrayOf("vf", "add", backend.filter(mult)))
+            if (backend != null) MPVLib.command(arrayOf("vf", "add", backend.filter(mult, flowWidth)))
         }
         renderVfi()
     }

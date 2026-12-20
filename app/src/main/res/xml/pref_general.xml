@@ -47,6 +47,15 @@
         android:entryValues="@array/frame_generation_hardware_values"
         android:title="@string/pref_lsfg_hardware_title" />
 
+    <ListPreference
+        android:key="framegen_lsfg_flow"
+        android:defaultValue="1280"
+        android:title="@string/pref_lsfg_flow_title"
+        android:entries="@array/lsfg_flow_entries"
+        android:entryValues="@array/lsfg_flow_values"
+        app:useSimpleSummaryProvider="true"
+        app:iconSpaceReserved="false" />
+
     <SwitchPreferenceCompat
         android:defaultValue="false"
         android:key="framegen_prefer_peak_refresh"

@@ -50,6 +50,11 @@
         <item>NPU · ANVIL（推荐）</item>
         <item>GPU · Vulkan（不依赖 NPU）</item>
     </string-array>
+    <string-array name="lsfg_flow_entries">
+        <item>流畅优先 · 1024 × 576</item>
+        <item>均衡 · 1280 × 720</item>
+        <item>画质优先 · 1536 × 864</item>
+    </string-array>
     <string-array name="lsfg_hardware_entries">
         <item>NPU · Hexagon Tier 2（推荐）</item>
         <item>GPU · LSFG Vulkan（实验性）</item>
