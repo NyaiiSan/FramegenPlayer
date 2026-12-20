@@ -31,10 +31,14 @@ download "$base/crowd_run.mp4" crowd_run.mp4 157a2eee7e0954d7c5439a19219c8473b44
 download "$base/old_town_cross.mp4" old_town_cross.mp4 ab91c7455cae1735bca69dd71b9e93407a832978b0a1d97aee9de9b7ff5964cf
 
 # Match the converter's Python ABI independently of the Android build host.
-docker build -t framegen-convert - < "$GITHUB_WORKSPACE/ci/Dockerfile"
-docker run --rm -e FRAMEGEN_GROUP --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_WORKSPACE \
-    -e QAIRT_SDK_ROOT="$sdk" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$scratch" \
-    framegen-convert bash "$GITHUB_WORKSPACE/ci/convert.sh"
+if [[ "${1:-}" == --inside-converter ]]; then
+    QAIRT_SDK_ROOT="$sdk" bash "$GITHUB_WORKSPACE/ci/convert.sh"
+else
+    docker build -t framegen-convert - < "$GITHUB_WORKSPACE/ci/Dockerfile"
+    docker run --rm -e FRAMEGEN_GROUP --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_WORKSPACE \
+        -e QAIRT_SDK_ROOT="$sdk" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$scratch" \
+        framegen-convert bash "$GITHUB_WORKSPACE/ci/convert.sh"
+fi
 if [[ -n "${GITHUB_ENV:-}" ]]; then
     echo "QAIRT_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
 fi

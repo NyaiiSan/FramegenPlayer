@@ -1,0 +1,14 @@
+FROM ubuntu:24.04
+ARG SDK_TOOLS
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    openjdk-17-jdk-headless ca-certificates curl wget unzip zip xz-utils bzip2 git file \
+    build-essential cmake ninja-build pkg-config autoconf automake libtool gperf \
+    nasm gettext python3-venv clang-18 lld-18 libclang-rt-18-dev rsync xxd \
+    && python3 -m venv /opt/native \
+    && /opt/native/bin/pip install --no-cache-dir 'meson==1.8.5' jinja2 markupsafe packaging \
+    && curl -fsSL --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-${SDK_TOOLS}.zip" -o /tmp/sdk.zip \
+    && unzip -q /tmp/sdk.zip -d /opt && rm /tmp/sdk.zip
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+    ANDROID_HOME=/cache/sdk HOME=/cache/home GRADLE_USER_HOME=/cache/gradle \
+    JAVA_TOOL_OPTIONS=-Duser.home=/cache/home \
+    PATH="/opt/native/bin:/opt/cmdline-tools/bin:${PATH}"

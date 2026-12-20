@@ -1,0 +1,74 @@
+name: FrameGen Sign only
+run-name: Sign ${{ inputs.target }} · ${{ inputs.sha256 }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Chip group
+        type: choice
+        options: [elite, gen6]
+        default: elite
+        required: true
+      sha256:
+        description: SHA-256 from the local unsigned APK (64 lowercase hex digits)
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  sign:
+    if: >-
+      github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
+      github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
+    environment: apk-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # GitHub only lists drafts for callers with push access.
+      contents: write
+    env:
+      FRAMEGEN_GROUP: ${{ inputs.target }}
+      EXPECTED_SHA256: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify repository, draft author, uploader and APK digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/signing.py fetch "$FRAMEGEN_GROUP"
+      - name: Check unsigned FrameGen release
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          source buildscripts/include/depinfo.sh
+          tools="$ANDROID_HOME/build-tools/$v_sdk_build_tools"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$v_sdk_build_tools"
+          fi
+          bash ci/check-unsigned.sh "$RUNNER_TEMP/unsigned.apk"
+      - name: Sign and verify
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Missing apk-signing keystore}"
+          apk="$RUNNER_TEMP/unsigned.apk"
+          [[ "$(sha256sum "$apk" | cut -d' ' -f1)" == "$EXPECTED_SHA256" ]]
+          bash ci/sign-release.sh "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: FrameGen-${{ inputs.target }}-signed-${{ github.run_number }}
+          path: |
+            build/out/FrameGen-${{ inputs.target }}-release.apk
+            build/out/SIGNING_CERT.txt
+            build/out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

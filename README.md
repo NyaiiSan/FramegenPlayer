@@ -2,13 +2,37 @@
 
 基于 [mpv-android-anvil](https://github.com/NihilDigit/mpv-android-anvil/tree/1efc82739f6f7034cd63e7ee8b3ec5431df27467) 的 Android 本地和网络视频播放器。仅构建 ARM64，最低 Android 12。默认通过 FFmpeg 软解、Vulkan 运动补偿和 QNN HTP 上的 ANVIL-S 模型生成中间帧。也可以导入自己的模型，使用 LSFG 的 Hexagon Tier 2 或 Vulkan 路径。两种引擎均可单独设置补帧硬件。
 
-## 手动构建
+## Linux 本地编译，GitHub 仅签名
 
-将当前仓库推送至自己的 GitHub 仓库默认分支。工作流只响应 `workflow_dispatch`，推送、PR 和标签不会自动启动构建。
+在 x86_64 Linux 的 Git 工作区运行。需要 Git、Python 3.10+ 和可使用本机 Docker 的普通账号。脚本通过容器准备 JDK、Android 工具链和 QAIRT 转换环境，无需安装 Actions Runner。第一次请在交互式终端运行，按提示阅读并决定是否接受 Android SDK 许可。
 
-1. 打开 **Actions → FrameGen Android → Run workflow**，选择分支和 `target`。
-2. 选择下表中的一组。每次运行生成一个包含该组两款芯片模型的安装包。
-3. 任务成功后，在运行页 **Artifacts** 下载 `FrameGen-<target>-<运行编号>` 压缩包。`unsigned-` 开头的中间产物仅在任务间传递，保留一天。解压最终压缩包得到固定密钥签名的 `FrameGen-<target>-release.apk`、`SHA256SUMS` 和记录签名证书指纹的 `SIGNING_CERT.txt`，例如 `elite` 对应 `FrameGen-elite-release.apk`。
+```bash
+python3 ci/build_linux.py elite           # 只编译，适用于一加 13T
+gh auth login --hostname github.com       # 首次使用 GitHub CLI 时登录 NyaiiSan
+python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并请求签名
+```
+
+日常用 **`python3 ci/build_linux.py elite --sign`** 一次完成编译、上传和发起签名。可替换为 `gen6`。本地输出 `build/out/FrameGen-elite-unsigned.apk` 和同名 `.apk.sha256` 校验文件。脚本复制工作区源码（包括未提交修改），不挂载用户主目录或 Git 凭证。SDK 和 Gradle 缓存保存在 `.local/linux/cache/`，各芯片组分别缓存原生库和模型。修改原生代码或构建配置后会自动重建，更新外部依赖或缓存异常时用 `--rebuild` 强制重建原生库和模型。仅从可信工作区运行，勿共享可写缓存。
+
+### 首次启用签名
+
+1. 确认有原签名密钥和密码的离线备份。在仓库 **Settings → Environments** 创建 [`apk-signing` 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)。只允许选定的分支 `main`，不允许标签。Required reviewers 只指定 `NyaiiSan`，允许本人审批自己的运行，关闭管理员绕过。保护 `main`，限制修改工作流、脚本和仓库设置的权限。
+2. 将原来的 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD` 写入这个环境的 **Environment secrets**。确认备份和环境配置后，移除仓库级同名密钥及组织级授权。继续保留仓库级密钥会让其他有写权限的人有机会通过另一个工作流绕过环境审批。工作流文件本身无法设置这些保护规则。
+3. 将改动推送至默认分支 `main` 后，[手动工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)才会出现在 Actions 页面。两个工作流都只接受仓库 `NyaiiSan/FramegenPlayer`（ID `1501833943`）的所有者 `NyaiiSan`（ID `122692574`）从 `main` 新发起的运行。推送、PR 和标签不会启动构建。重试时使用 **Run workflow** 新建运行，禁止用 **Re-run jobs** 复用之前的授权。
+
+### 上传、审批和下载
+
+[手动运行表单](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputsinput_idtype)没有文件上传项。上传脚本在同一仓库创建一份未发布的 Release 草稿，上传 APK，向 [FrameGen Sign only](.github/workflows/sign-only.yml) 传入芯片组和本地 SHA-256。若已上传成功，重试无需重新上传。也可以全程使用网页。
+
+1. 在 **Releases → Draft a new release** 附加原名 `FrameGen-elite-unsigned.apk` 或 `FrameGen-gen6-unsigned.apk`，保存草稿，切勿发布。若脚本已创建草稿，跳过这一步。
+2. 在 **Actions → FrameGen Sign only → Run workflow** 选择 `main` 和对应的 `target`，填写本机校验文件里的 64 位小写 SHA-256。不要使用别人提供的值。
+3. 审批前核对运行对应的工作流、提交、账号和摘要。运行成功后在 **Artifacts** 下载 `FrameGen-<target>-signed-<编号>`，解压并运行 `sha256sum -c SHA256SUMS`，核对 `SIGNING_CERT.txt` 后安装 `FrameGen-<target>-release.apk`。签名产物保留 7 天，公开仓库的产物可能被其他人下载。用完请手动删除草稿。
+
+GitHub [只向有推送权限的调用方列出草稿](https://docs.github.com/en/rest/releases/releases#list-releases)，所以仅签名任务申请 `contents: write`。下载脚本只读取本仓库最近 100 条 Release 中的草稿，检查创建人、[附件上传人和摘要](https://docs.github.com/en/rest/releases/assets)，按附件 ID 下载后再次核对大小和 SHA-256。签名前检查包名、调试标志、对齐、已有签名、原生库和芯片模型。它不会执行 APK、运行 Gradle 或从用户输入的 URL 下载文件。这些检查证明上传账号和文件一致性，不能证明本地代码与远端提交相同。
+
+## 备用的 GitHub 完整构建
+
+需要云端重新编译时，在 **Actions → FrameGen Android → Run workflow** 选择 `main` 和下表中的 `target`。审批签名后下载 `FrameGen-<target>-<运行编号>`。`unsigned-` 开头的中间产物仅在任务间传递，保留一天。
 
 | target | 支持的 SoC | HTP | SDK |
 | --- | --- | --- | --- |
@@ -17,9 +41,9 @@
 
 按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备不开放主界面播放入口。
 
-工作流只读仓库，不需要 NAS 凭证。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
+完整构建工作流只读仓库，不需要 NAS 凭证。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
 
-请在仓库的 Actions Secrets 中设置 `ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEYSTORE_BASE64` 和 `ANDROID_KEYSTORE_PASSWORD`。工作流先检查四项是否齐全。原生依赖和 Gradle 构建任务不接收签名密钥。签名任务在独立运行器中下载未签名 APK，临时解码密钥，调用 `apksigner` 签名并比对证书，结束时清理临时目录。
+原生依赖和 Gradle 构建任务不接收签名密钥。签名任务在独立运行器中下载未签名 APK，临时解码密钥，调用 `apksigner` 签名并比对证书，结束时清理临时目录。
 
 建议将离线核对过的正式证书 SHA-256 写入仓库 Actions **变量** `ANDROID_SIGNING_CERT_SHA256`。设置后，更换密钥导致指纹变化会中止签名。留空时只核对本次 APK 与本次 keystore，无法发现整个 keystore 被替换。`SHA256SUMS` 记录 APK 文件校验值，每次构建可能不同。
 

@@ -16,30 +16,21 @@ permissions:
   contents: read
 
 jobs:
-  preflight:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check signing configuration before the native build
-        env:
-          READY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-        run: |
-          if [[ "$READY" != true ]]; then
-            echo "Missing Android signing secret. Check the four ANDROID_KEY* repository secrets." >&2
-            exit 1
-          fi
-
   elite:
-    needs: preflight
+    if: >-
+      github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
+      github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
     name: ARM64 · ${{ inputs.target }}
     env:
       FRAMEGEN_GROUP: ${{ inputs.target }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
@@ -55,7 +46,7 @@ jobs:
           echo "$RUNNER_TEMP/native/bin" >> "$GITHUB_PATH"
       - name: Compile release Kotlin and run tests before native build
         run: |
-          python3 ci/test_build.py
+          python3 -m unittest discover -s ci -p 'test_*.py'
           clang-18 -std=c11 -O2 -Wall -Werror -fsanitize=address,undefined ci/test_framegen.c -lm -o "$RUNNER_TEMP/test_framegen"
           "$RUNNER_TEMP/test_framegen"
           bash ci/gradle.sh --no-configuration-cache :app:compileDefaultReleaseKotlin :app:testDefaultDebugUnitTest
@@ -68,7 +59,7 @@ jobs:
           BUILD_UNSIGNED_RELEASE: "1"
         run: bash ci/build.sh
       - name: Transfer unsigned APK to signing job
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned-${{ inputs.target }}-${{ github.run_id }}
           overwrite: true
@@ -77,16 +68,21 @@ jobs:
           retention-days: 1
 
   sign:
+    if: >-
+      github.repository_id == '1501833943' && github.repository == 'NyaiiSan/FramegenPlayer' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '122692574' &&
+      github.triggering_actor == 'NyaiiSan' && github.run_attempt == '1'
+    environment: apk-signing
     needs: elite
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       FRAMEGEN_GROUP: ${{ inputs.target }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
@@ -96,7 +92,7 @@ jobs:
           if [[ ! -x "$ANDROID_HOME/build-tools/$v_sdk_build_tools/apksigner" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$v_sdk_build_tools"
           fi
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: unsigned-${{ inputs.target }}-${{ github.run_id }}
           path: ${{ runner.temp }}/unsigned
@@ -108,10 +104,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
         run: |
-          : "${ANDROID_KEYSTORE_BASE64:?Missing repository secret ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_BASE64:?Missing apk-signing secret ANDROID_KEYSTORE_BASE64}"
           bash ci/sign-release.sh "$RUNNER_TEMP/unsigned/app-default-arm64-v8a-release-unsigned.apk"
       - name: Save verified APK, certificate fingerprint and checksum
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: FrameGen-${{ inputs.target }}-${{ github.run_number }}
           overwrite: true

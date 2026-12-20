@@ -40,7 +40,9 @@ PREFIX32=$prefix32 PREFIX64=$prefix64 PREFIX_X64=$prefix_x64 PREFIX_X86=$prefix_
 ndk-build -C app/src/main -j$cores
 
 targets=(testDefaultDebugUnitTest assembleDefaultDebug)
-if [ -z "$DONT_BUILD_RELEASE" ]; then
+if [[ "${BUILD_UNSIGNED_RELEASE:-}" == 1 && -z "$DONT_BUILD_RELEASE" && -z "$ANDROID_SIGNING_KEY" ]]; then
+	targets=(testDefaultDebugUnitTest assembleDefaultRelease)
+elif [ -z "$DONT_BUILD_RELEASE" ]; then
 	targets+=(assembleRelease)
 	[ -n "$BUNDLE" ] && targets+=(bundleRelease)
 fi
