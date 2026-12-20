@@ -76,6 +76,9 @@ class BuildTest(unittest.TestCase):
         host = self.root / "host"
         host.mkdir()
         (host / "lsfg_npu_local.c").touch()
+        (host / "dxbc.inc").touch()
+        (host / "lsfg_npu_params_model.o").touch()
+        (host / "test_npu").touch()
         dxbc = self.root / "dxbc"
         (dxbc / "src/dxbc").mkdir(parents=True)
         (dxbc / "src/dxbc/dxbc_module.cpp").touch()
@@ -84,6 +87,10 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((mpv / "meson.build").read_text().count("video/dxbc/src/dxbc/dxbc_module.cpp"), 1)
         self.assertTrue((mpv / "video/dxbc/src/dxbc/dxbc_module.cpp").is_file())
         self.assertEqual((mpv / "meson.build").read_text().count("lsfg_npu_local.c"), 1)
+        self.assertEqual((mpv / "meson.build").read_text().count("'/video/filter/lsfg', language: 'cpp'"), 1)
+        self.assertTrue((mpv / "video/filter/lsfg/dxbc.inc").is_file())
+        self.assertFalse((mpv / "video/filter/lsfg/lsfg_npu_params_model.o").exists())
+        self.assertFalse((mpv / "video/filter/lsfg/test_npu").exists())
         self.assertEqual((mpv / "player/command.c").read_text().count('"framegen-stats"'), 1)
         self.assertEqual((mpv / "player/command.c").read_text().count("atomic_store(&fg_stats.fast, stride)"), 1)
         self.assertEqual((mpv / "filters/f_decoder_wrapper.c").read_text().count("p->fg_phase++ % stride"), 1)

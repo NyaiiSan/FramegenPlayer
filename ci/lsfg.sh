@@ -13,6 +13,18 @@ CLANG=clang++-18 LLD=ld.lld-18 bash "$src/build_dsp.sh" "$assets"
 cp "$src/LICENSE" "$src/THIRD_PARTY_NOTICES.md" "$assets/"
 cp -R "$src/LICENSES" "$assets/"
 cp anvil/lsfg_gpu/NOTICE.md "$assets/LSFG-Vulkan.md"
+# Build the same parameter reader for the host probes and Android. Keep the
+# pinned checkout intact for the upstream DSP and RPC tests below.
+host="$PWD/.local/ci/lsfg-host"
+python3 ci/prepare_lsfg.py "$src/host" "$host"
+objects=()
+for unit in "$host"/lsfg_npu_params_*.c; do
+    obj="${unit%.c}.o"
+    clang-18 -std=c11 -O2 -ffp-contract=off -c "$unit" -o "$obj"
+    objects+=("$obj")
+done
+clang-18 -std=c11 -I"$host" ci/test_lsfg_npu.c "${objects[@]}" -lm -o "$host/test_npu"
+"$host/test_npu"
 # Standalone DXVK shader translator only. Never fetch any user DLL or shader data.
 deck="$PWD/.local/ci/droiddeck"
 deck_rev=ff0338b5d4eb738fe925afc6af5de2d9e447e3b9
@@ -27,6 +39,6 @@ dxbc="$deck/app/src/main/cpp/thirdparty/dxbc"
 cp "$dxbc/LICENSE.md" "$assets/DXVK-LICENSE.md"
 clang++-18 -std=c++20 -Ianvil/lsfg_gpu -I"$dxbc/include/dxbc" -I"$dxbc/include/dxvk" \
     -I"$dxbc/include/spirv" -I"$dxbc/include/util" "$dxbc"/src/*/*.cpp \
-    ci/test_lsfg.cpp anvil/lsfg_gpu/lsfg_dxbc.cpp -o "$deck/test_lsfg"
+    -I"$host" ci/test_lsfg.cpp anvil/lsfg_gpu/lsfg_dxbc.cpp "${objects[@]}" -o "$deck/test_lsfg"
 "$deck/test_lsfg"
 CC=clang-18 CXX=g++ bash "$src/tests/run.sh"

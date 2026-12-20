@@ -2,6 +2,7 @@
 
 #include "lsfg_dll.h"
 #include "lsfg_dxbc.h"
+#include "lsfg_npu_params.h"
 
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -443,7 +444,11 @@ DllStatus buildSet(const ResourceTable& t, ModuleSet& out, bool fp16) {
     size_t total = 0, i = 0;
     for (auto id : shaderIds()) {
         total += t.size[id];
-        if (total > 8 * 1024 * 1024 || !isComputeDxbc(t.data[id], t.size[id]))
+        // The video dispatchers use fixed group counts. A shader with the right
+        // descriptors but a different workgroup would leave part of the image unwritten.
+        unsigned tile = id == kShaderMipmaps || id == kShaderChainLast ? 32 :
+                        id == kShaderGenerate ? 16 : 8;
+        if (total > 8 * 1024 * 1024 || !isComputeDxbc(t.data[id], t.size[id], tile))
             return DllStatus::MissingShaders;
         hit = hit && cachedSource[i].size() == t.size[id] &&
               !memcmp(cachedSource[i].data(), t.data[id], t.size[id]);
@@ -499,9 +504,15 @@ unsigned inspectDll(const std::string& path) {
     ModuleSet set;
     if (buildSet(t, set, true) == DllStatus::Ok) {
         bits |= Gpu;
-        if (set.variant == Variant::SpirvFp16) bits |= NpuCandidate;
         if (set.variant == Variant::DxbcTranslated) bits |= Translated;
     }
+    // Tier 2 has its own mipmap and synthesis kernels. Its 23 passes can be
+    // decoded even if the two GPU-only passes or the Vulkan compiler fail.
+    lsfg_npu_model* model = nullptr;
+    char reason[192] = {};
+    if (!lsfg_npu_model_decode(img.data(), img.size(), LSFG_NPU_PARAMS_NEAREST,
+                               &model, reason, sizeof(reason))) bits |= NpuCandidate;
+    lsfg_npu_model_free(model);
     return bits;
 }
 }

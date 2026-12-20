@@ -1,10 +1,18 @@
 // Host-only, no Vulkan device. Never writes user shaders to disk.
 #include "lsfg_dll.cpp"
+#include "lsfg_common.hpp"
 #include <cassert>
 #include <set>
 
 int main(int argc, char** argv) {
     using namespace lsfg;
+    for (size_t mult = 2; mult <= 4; ++mult) {
+        for (size_t i = 0; i < mult - 1; ++i) {
+            auto slot = LsfgGenerationSlot(mult - 1, i);
+            assert(slot < LSFG_GENERATION_SLOTS);
+            assert(LsfgSlotTimestamp(slot) == float(i + 1) / float(mult));
+        }
+    }
     uint8_t invalid[64]{};
     assert(!isComputeDxbc(nullptr, 0));
     assert(!isComputeDxbc(invalid, sizeof invalid));
@@ -28,6 +36,8 @@ int main(int argc, char** argv) {
     const uint32_t cs[] = {0x43425844, 0,0,0,0, 1, 72, 1, 36, 0x58454853,
                            28, 0x50050, 7, 0x0400009b, 8,8,1, 0x0100003e};
     std::vector<uint32_t> compiled;
+    assert(isComputeDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), 8));
+    assert(!isComputeDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), 16));
     assert(translateDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), compiled));
     assert(prepareSpirv(compiled));
     ModuleSet set;
@@ -42,7 +52,7 @@ int main(int argc, char** argv) {
     assert(set.variant == Variant::SpirvFp16 && set.complete());
     set = {};
     // Complete DXBC IDs alone must not authorize an incompatible pipeline.
-    assert(buildSet(table, set, false) == DllStatus::TranslationFailed);
+    assert(buildSet(table, set, false) == DllStatus::MissingShaders);
     assert(!set.complete());
     table.size[kShaderMipmaps] = 0;
     assert(buildSet(table, set, false) == DllStatus::MissingShaders);
@@ -51,8 +61,9 @@ int main(int argc, char** argv) {
     // Optional developer check, local file only. CI uses synthetic data only.
     const auto flags = inspectDll(argv[1]);
     const auto status = loadModules(argv[1], set, true);
-    printf("flags=%u status=%s variant=%s modules=%zu\n", flags, statusName(status),
-           variantName(set.variant), set.modules.size());
+    printf("LSFG 3: NPU=%s GPU=%s variant=%s modules=%zu\n",
+           flags & NpuCandidate ? "decoded" : "unavailable",
+           statusName(status), variantName(set.variant), set.modules.size());
     std::set<uint32_t> caps;
     for (const auto& module : set.modules) {
         const auto& w = module.words;
@@ -66,12 +77,18 @@ int main(int argc, char** argv) {
         PeImage img;
         ResourceTable t{};
         if (!img.open(argv[1]) || parseResources(img, t) != DllStatus::Ok) return 2;
-        unsigned ok = 0;
+        unsigned ok = 0, inputs = 0, outputs = 0, uniforms = 0;
         for (unsigned i = 401; i <= 432; ++i) {
             std::vector<uint32_t> words;
-            if (translateDxbc(t.data[i], t.size[i], words) && prepareSpirv(words)) ++ok;
+            DxbcLayout layout{};
+            if (!translateDxbc(t.data[i], t.size[i], words, &layout) || !prepareSpirv(words)) continue;
+            ++ok;
+            inputs = std::max(inputs, layout.sampled);
+            outputs = std::max(outputs, layout.storage);
+            uniforms += layout.constants != 0;
         }
-        printf("LSFG4 candidates translated=%u/32 (no dispatch)\n", ok);
+        printf("LSFG 4 candidates: %u/32 converted, max inputs=%u outputs=%u, "
+               "passes with uniforms=%u (no dispatch)\n", ok, inputs, outputs, uniforms);
     }
     clearTranslationCache();
     return status == DllStatus::Ok && set.complete() ? 0 : 1;

@@ -122,10 +122,11 @@ def register(mpv, sdk, lsfg=None, dxbc=None):
     for src in [SOURCE / "vf_anvil.c", *SOURCE.glob("*.h")]:
         shutil.copy2(src, target / src.name)
     instrument(mpv)
-    host = lsfg or SOURCE.parents[1] / ".local/ci/lsfg/host"
+    host = lsfg or SOURCE.parents[1] / ".local/ci/lsfg-host"
     if not (host / "lsfg_npu_local.c").is_file():
         raise FileNotFoundError("Run bash ci/lsfg.sh first")
-    shutil.copytree(host, target / "lsfg", dirs_exist_ok=True)
+    shutil.copytree(host, target / "lsfg", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*.o", "test_npu"))
     gpu = SOURCE.parent / "lsfg_gpu"
     shutil.copytree(gpu, mpv / "video/lsfg_gpu", dirs_exist_ok=True)
     gpu_sources = ", ".join(f"'video/lsfg_gpu/{p.name}'" for p in sorted(gpu.glob("*.cpp")))
@@ -145,6 +146,7 @@ def register(mpv, sdk, lsfg=None, dxbc=None):
     insert(mpv / "meson.build", "    'video/filter/vf_anvil.c',", f"    {dxbc_sources},")
     insert(mpv / "meson.build", "    dependencies += cc.find_library('android')",
            "    add_languages('cpp', native: false)\n"
+           "    add_project_arguments('-I' + meson.project_source_root() + '/video/filter/lsfg', language: 'cpp')\n"
            "    foreach sub : ['dxbc', 'dxvk', 'spirv', 'util']\n"
            "        add_project_arguments('-isystem' + meson.project_source_root() + '/video/dxbc/include/' + sub, language: 'cpp')\n"
            "    endforeach\n"

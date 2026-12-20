@@ -35,8 +35,27 @@ class LsfgImportTest {
         assertEquals(FrameGenHardware.GPU, model.hardware(FrameGenHardware.NPU))
         assertArrayEquals(image, dst.readBytes())
         assertEquals(1, folder.root.listFiles()!!.size)
-        for (bits in listOf(0, 3)) {
+        for (bits in listOf(0, 3, 15)) {
             for (hw in FrameGenHardware.entries) assertEquals(hw, LsfgModel(bits).hardware(hw))
         }
+    }
+
+    @Test fun dxbcWithBothReadersHonorsHardwareSelectionAtEveryMultiplier() {
+        val model = LsfgModel(1 or 2 or 4 or 8)
+        assertTrue(model.usable && model.translated && model.fourthCandidate)
+        assertFalse(model.gpuOnly || model.npuOnly)
+        for (hw in FrameGenHardware.entries) {
+            val backend = FrameGenRouting.select(FrameGenHardware.NPU, model.hardware(hw), true, model.usable)
+            for (mult in 2..4) {
+                val expected = if (hw == FrameGenHardware.NPU) FrameGenBackend.LSFG_NPU else FrameGenBackend.LSFG_GPU
+                assertEquals(expected.filter(mult), backend.filter(mult))
+            }
+        }
+    }
+
+    @Test fun tierTwoDoesNotDependOnGpuOnlyPasses() {
+        val model = LsfgModel(2 or 4)
+        assertTrue(model.usable && model.npuOnly)
+        assertEquals(FrameGenHardware.NPU, model.hardware(FrameGenHardware.GPU))
     }
 }

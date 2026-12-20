@@ -16,12 +16,12 @@ uint32_t read32(const uint8_t* p) {
 
 // Limit the compiler input to the compute containers used by LSFG. This is a
 // structural preflight, not a sandbox for arbitrary untrusted shader programs.
-bool isComputeDxbc(const uint8_t* p, uint32_t size) {
+bool isComputeDxbc(const uint8_t* p, uint32_t size, unsigned expectedTile) {
     if (!p || size < 36 || size > (1u << 20) || std::memcmp(p, "DXBC", 4) ||
         read32(p + 24) != size) return false;
     const uint32_t count = read32(p + 28);
     if (!count || count > 32 || count > (size - 32) / 4) return false;
-    bool found = false;
+    bool found = false, group = false;
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t off = read32(p + 32 + 4 * i);
         if (off < 32 + 4 * count || off > size - 8) return false;
@@ -40,10 +40,15 @@ bool isComputeDxbc(const uint8_t* p, uint32_t size) {
                 if (bytes - j < 8 || (n = read32(inst + 4)) < 2) return false;
             }
             if (!n || n > (bytes - j) / 4) return false;
+            if (expectedTile && (token & 2047) == 155) { // dcl_thread_group
+                if (group || n != 4 || read32(inst + 4) != expectedTile ||
+                    read32(inst + 8) != expectedTile || read32(inst + 12) != 1) return false;
+                group = true;
+            }
             j += n * 4;
         }
     }
-    return found;
+    return found && (!expectedTile || group);
 }
 
 bool translateDxbc(const uint8_t* data, uint32_t size, std::vector<uint32_t>& words,

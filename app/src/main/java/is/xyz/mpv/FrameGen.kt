@@ -10,20 +10,24 @@ import java.nio.file.StandardCopyOption
 
 // Matches DllFeatures in anvil/lsfg_gpu/lsfg_dll.h. Unknown means a pre-upgrade import.
 internal class LsfgModel(val bits: Int) {
-    val usable get() = bits and 1 != 0
-    val gpuOnly get() = usable && bits and 2 == 0
+    val usable get() = bits and 3 != 0
+    val gpuOnly get() = bits and 3 == 1
+    val npuOnly get() = bits and 3 == 2
     val fourthCandidate get() = bits and 4 != 0
     val translated get() = bits and 8 != 0
 
-    fun hardware(preferred: FrameGenHardware) = if (gpuOnly) FrameGenHardware.GPU else preferred
+    fun hardware(preferred: FrameGenHardware) = when {
+        gpuOnly -> FrameGenHardware.GPU
+        npuOnly -> FrameGenHardware.NPU
+        else -> preferred
+    }
 
     fun message() = when {
         !usable && fourthCandidate -> "检测到疑似 LSFG 4 资源，缺少可用的兼容模型。已保留原文件"
         !usable -> "没有找到可用的 LSFG 着色器，已保留原文件"
-        fourthCandidate && translated -> "使用 LSFG 3 兼容模式 · GPU。尚未启用 LSFG 4"
-        translated -> "已转换 LSFG 着色器，当前文件仅支持 GPU"
-        gpuOnly -> "已导入，当前文件仅支持 GPU"
-        else -> "已导入，首次播放时检查模型和 DSP"
+        gpuOnly -> "已导入 LSFG 3，当前文件仅支持 GPU"
+        npuOnly -> "已导入 LSFG 3，当前文件仅支持 NPU"
+        else -> "已识别 LSFG 3 的 NPU 和 GPU 资源，首次播放时检查设备支持"
     }
 }
 
@@ -32,7 +36,8 @@ internal object FrameGen {
     const val LSFG = "framegen_lsfg"
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
-    private const val LSFG_FEATURES = "lsfg_dll_features"
+    // Re-probe imports from GPU-only DXBC builds once, without changing the user's preference.
+    private const val LSFG_FEATURES = "lsfg_dll_features_v2"
     fun dll(ctx: Context) = File(ctx.noBackupFilesDir, "Lossless.dll")
     fun params(ctx: Context) = File(ctx.noBackupFilesDir, "lsfg-params")
     fun multiplier(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)

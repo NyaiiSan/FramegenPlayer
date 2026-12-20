@@ -157,9 +157,11 @@ class PreferenceActivity : AppCompatActivity(),
             )) {
                 val pref = findPreference<ListPreference>(key) ?: continue
                 if (key == FrameGen.LSFG_HARDWARE) {
-                    pref.isEnabled = !FrameGen.model(requireContext()).gpuOnly
+                    val model = FrameGen.model(requireContext())
+                    pref.isEnabled = !model.gpuOnly && !model.npuOnly
                     if (!pref.isEnabled) {
-                        pref.summary = "当前 DLL 仅支持 GPU · 已保留原硬件偏好"
+                        val hardware = if (model.gpuOnly) "GPU" else "NPU"
+                        pref.summary = "当前 DLL 仅支持 $hardware · 已保留原硬件偏好"
                         continue
                     }
                 }

@@ -128,8 +128,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         )
         val canPlay = arch != null
         val mode = when (backend) {
-            FrameGenBackend.LSFG_NPU -> "LSFG · NPU / Hexagon Tier 2"
-            FrameGenBackend.LSFG_GPU -> "LSFG · GPU / Vulkan"
+            FrameGenBackend.LSFG_NPU -> "LSFG 3 · NPU / Hexagon Tier 2"
+            FrameGenBackend.LSFG_GPU -> "LSFG 3 · GPU / Vulkan"
             FrameGenBackend.ANVIL_GPU -> "ANVIL · GPU"
             FrameGenBackend.ANVIL_NPU -> "ANVIL · NPU"
         }
@@ -149,7 +149,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         screen.hint.text = when (backend) {
             FrameGenBackend.LSFG_NPU -> "Hexagon Tier 2 · 3×/4× 使用重叠输出与 CPU 转换 · 720p / 1080p SDR"
             FrameGenBackend.LSFG_GPU -> when {
-                FrameGen.model(ctx).translated -> "LSFG 3 兼容模式 · DXBC 转 Vulkan · 720p / 1080p SDR"
+                FrameGen.model(ctx).translated -> "DXBC 转 Vulkan · 720p / 1080p SDR"
                 else -> "LSFG · Vulkan GPU · 720p / 1080p SDR"
             }
             FrameGenBackend.ANVIL_GPU ->
@@ -195,7 +195,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                         }.show()
                 }
                 else -> dialog = MaterialAlertDialogBuilder(ctx).setTitle("导入 LSFG 模型")
-                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。导入时在本机检查着色器。仅含 DXBC 的文件将使用 GPU 运行 LSFG 3 兼容模式。暂不支持 LSFG 4 补帧。")
+                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。播放器会在本机分别检查 LSFG 3 的 NPU 和 GPU 资源。两者都可用时，按设置中的硬件偏好播放。暂不支持 LSFG 4 补帧。")
                     .setNegativeButton("取消", null).setPositiveButton("选择文件") { _, _ ->
                         dllPicker.launch(arrayOf("*/*"))
                     }.show()

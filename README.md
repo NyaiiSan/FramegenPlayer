@@ -114,11 +114,22 @@ journalctl --user -u framegen-actions.service -n 50
 ### 使用 LSFG
 
 1. 在首页点引擎选择按钮，选择「导入 Lossless.dll」。使用自己持有的 Lossless Scaling 文件，最大 64 MiB。请仅导入可信来源的文件。NPU 读取模型参数，GPU 会运行其中的计算着色器。播放器不加载 Windows 可执行代码。请勿提交或上传此文件。
-2. 导入时检查资源，在本机试转换兼容的 DXBC 模块并校验绑定布局。检查失败保留原文件。仅支持 GPU 时临时使用 GPU，保留已保存的 NPU 偏好。转换缓存仅保留在进程内，重启后首次使用时重新建立。NPU 仍需要兼容的原生 FP16 模块，首次播放时检查模型、FastRPC 和 Tier 2 能力。
+2. 导入时分别检查 LSFG 3 的 NPU 和 GPU 资源。两种硬件都可用时按「设置 → 常规 → LSFG 补帧硬件」选择，默认 NPU。只有一种可用时临时使用该硬件，保留原有偏好。两种都不兼容时保留原文件。升级后首页会在后台重新检查已导入的 DLL。
 3. 若模型、DSP 或 Vulkan 初始化失败，播放器提示后按 ANVIL 自己的硬件偏好回退。720p 等 ANVIL 不支持的输入保留原帧率。不会覆盖已保存的 LSFG 设置。
 4. 从相同菜单切换引擎，更换 DLL 或删除应用内副本和参数缓存。
 
-**新版 DLL 兼容范围**　当前播放使用 LSFG 3 兼容管线。检测到疑似 LSFG 4 的 32 个计算模块时，仍须有完整的兼容管线才能导入。LSFG 4 的纹理连接、历史帧更新和插帧时刻尚未验证，不会把这组模块交给旧管线。开发者可在自己的机器上运行 `.local/ci/droiddeck/test_lsfg /path/to/Lossless.dll` 检查转换结果。该工具只读文件，不执行着色器，不导出模型。请勿向 Git 或 Actions 提交 DLL。
+**LSFG 3 的 DLL 兼容范围**
+
+- NPU 按顺序查找完整的一套 FP16 SPIR-V、FP32 SPIR-V 或 DXBC 运动估计模块（共 23 个）。[DXBC 读取器](anvil/lsfg_npu/dxbc.inc)直接分析计算关系，复用 lsfg-hexagon 的采样位置、卷积、运动系数校验和量化程序。首次播放仍需完成参数拟合、FastRPC 和 Tier 2 检查。换片或重启可复用应用私有目录中与 DLL 对应的参数。
+- GPU 使用 25 个模块，优先原生 SPIR-V。只有 DXBC 时在本机转换到 Vulkan，检查资源绑定和线程组尺寸。转换结果只缓存在进程内。支持 2× 的中点、3× 的两个三等分点和 4× 的三个四等分点。
+- 新版文件也可能包含疑似 LSFG 4 的 32 个计算模块。这组模块需要不同的输入纹理、历史帧和时刻参数，当前只在开发者工具中检查转换结果，没有启用 LSFG 4 补帧。
+
+在 Linux 执行 `bash ci/lsfg.sh` 后，可以用以下命令在本机检查个人 DLL。第一个命令测试 GPU 转换和 NPU 快速解码，第二个命令测试完整拟合、缓存回读以及 720p 和 1080p 的参数打包。两者都不执行 DLL 或着色器，不导出模型，无法替代骁龙真机播放测试。CI 仅使用合成输入。请勿将 DLL 或模型数据提交到 Git 或上传到 Actions。
+
+```bash
+.local/ci/droiddeck/test_lsfg /path/to/Lossless.dll
+.local/ci/lsfg-host/test_npu /path/to/Lossless.dll
+```
 
 接入参考 [DroidDeck #3674](https://github.com/Droid-Deck/DroidDeck/pull/3674) 和 [#3999](https://github.com/Droid-Deck/DroidDeck/pull/3999)。本项目复用其底层 LSFG 引擎，由 mpv 负责视频时钟和显示，不依赖游戏窗口或系统注入。能使用 QNN 的手机仍可能拒绝运行自定义 DSP 模块。没有针对具体机型的上屏帧率承诺。
 
