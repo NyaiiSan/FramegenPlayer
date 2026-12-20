@@ -144,9 +144,17 @@
         <item>bright</item>
     </string-array>
 
+    <string-array name="gesture_seek_from_values" translatable="false">
+        <item>3</item>
+        <item>2</item>
+    </string-array>
+    <string-array name="gesture_seek_from_entries">
+        <item>Triple tap to seek, double tap to play or pause</item>
+        <item>Double tap to seek, double tap the center to play or pause by default</item>
+    </string-array>
     <string-array name="tap_gestures_entries">
         <item>None</item>
-        <item>Double tap to play/pause, then seek 10 seconds per extra tap</item>
+        <item>Seek 10 seconds per tap</item>
         <item>Play/Pause</item>
         <item>Custom</item>
     </string-array>

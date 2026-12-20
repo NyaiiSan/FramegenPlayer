@@ -352,7 +352,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             else player.normalDecoder
         player.addObserver(this)
         player.initialize(filesDir.path, cacheDir.path)
-        MPVLib.setPropertyBoolean("framegen-fast", false)
+        MPVLib.setPropertyInt("framegen-fast", 0)
         player.playFile(filepath, intent.action == DirectoryQueue.ACTION)
 
         mediaSession = initMediaSession()
@@ -468,6 +468,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     override fun onPause() {
         gestures.cancel()
+        checkpointDirectory()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             if (isInMultiWindowMode || isInPictureInPictureMode) {
                 Log.v(TAG, "Going into multi-window mode")
@@ -576,6 +577,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun onStop() {
+        checkpointDirectory()
         super.onStop()
         activityIsStopped = true
         player.watchDisplay(null)
@@ -2135,6 +2137,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun eventProperty(property: String, value: Boolean) {
+        if (property == "pause" && value) checkpointDirectory()
         val metaUpdated = psc.update(property, value)
         if (metaUpdated)
             updateMediaSession()
@@ -2155,6 +2158,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun eventProperty(property: String, value: Long) {
+        if (property == "time-pos") checkpointDirectory(force = false)
         if (psc.update(property, value))
             updateMediaSession()
 
@@ -2179,10 +2183,29 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         eventUiHandler.post { eventPropertyUi(property, value, metaUpdated) }
     }
 
-    override fun event(eventId: Int) {
+    @Volatile private var directoryProgress: DirectoryProgress? = null
+
+    private fun checkpointDirectory(force: Boolean = true) {
+        val progress = directoryProgress ?: return
+        progress.checkpoint(SystemClock.elapsedRealtime(), force) {
+            if (MPVLib.getPropertyString("path") == progress.uri) player.timePos else null
+        }
+    }
+
+    override fun event(eventId: Int, endReason: Int) {
+        if (eventId == MpvEvent.MPV_EVENT_END_FILE) {
+            directoryProgress?.end(endReason == MpvEvent.MPV_END_FILE_REASON_EOF)
+            directoryProgress = null
+        }
         if (eventId == MpvEvent.MPV_EVENT_FILE_LOADED) {
-            MPVLib.getPropertyString("path")?.takeIf { it.startsWith("fgvideo://") }
-                ?.let { DirectoryQueue.fileLoaded(applicationContext, it) }
+            val progress = MPVLib.getPropertyString("path")?.takeIf { it.startsWith("fgvideo://") }
+                ?.let { DirectoryQueue.fileLoaded(applicationContext, it, MPVLib.getPropertyDouble("duration/full")) }
+            directoryProgress = progress
+            if (progress != null && progress.resumeMs > 0)
+                MPVLib.command(arrayOf("seek", (progress.resumeMs / 1000.0).toString(), "absolute+exact"))
+        }
+        if (eventId == MpvEvent.MPV_EVENT_PLAYBACK_RESTART) {
+            directoryProgress?.restart(SystemClock.elapsedRealtime())
         }
         if (eventId == MpvEvent.MPV_EVENT_SHUTDOWN)
             finishWithResult(if (playbackHasStarted) RESULT_OK else RESULT_CANCELED)
@@ -2222,6 +2245,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         fadeHandler.postDelayed(fadeRunnable3, 500L)
     }
 
+    private fun setHoldRate(rate: Int) {
+        MPVLib.setPropertyInt("framegen-fast", rate)
+        player.playbackSpeed = rate.toDouble()
+        binding.gestureTextView.apply {
+            text = getString(R.string.hold_fast_forward, rate)
+            isVisible = true
+        }
+    }
+
     override fun onPropertyChange(p: PropertyChange, diff: Float) {
         val gestureTextView = binding.gestureTextView
         when (p) {
@@ -2241,8 +2273,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 pausedForSeek = 0
 
                 fadeHandler.removeCallbacks(fadeRunnable3)
-                gestureTextView.visibility = View.VISIBLE
-                gestureTextView.text = ""
+                gestureTextView.isVisible = false
             }
             PropertyChange.Seek -> {
                 // disable seeking when duration is unknown
@@ -2270,6 +2301,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 val posText = Utils.prettyTime(newPos)
                 val diffText = Utils.prettyTime(newDiff, true)
                 gestureTextView.text = getString(R.string.ui_seek_distance, posText, diffText)
+                gestureTextView.isVisible = true
             }
             PropertyChange.Volume -> {
                 if (maxVolume == 0)
@@ -2279,6 +2311,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 audioManager!!.setStreamVolume(STREAM_TYPE, newVolume, 0)
 
                 gestureTextView.text = getString(R.string.ui_volume, newVolumePercent)
+                gestureTextView.isVisible = true
             }
             PropertyChange.Bright -> {
                 val lp = window.attributes
@@ -2287,6 +2320,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 window.attributes = lp
 
                 gestureTextView.text = getString(R.string.ui_brightness, (newBright * 100).roundToInt())
+                gestureTextView.isVisible = true
             }
             PropertyChange.Finalize -> {
                 if (pausedForSeek == 1)
@@ -2300,18 +2334,18 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 if (holdSpeed != null || !playbackHasStarted) return
                 holdSpeed = player.playbackSpeed ?: 1.0
                 holdPaused = player.paused == true
-                MPVLib.setPropertyBoolean("framegen-fast", true)
-                player.playbackSpeed = 3.0
+                setHoldRate(diff.toInt())
                 if (holdPaused) player.paused = false
                 fadeHandler.removeCallbacks(fadeRunnable3)
-                gestureTextView.text = "3×  快进"
-                gestureTextView.isVisible = true
+            }
+            PropertyChange.HoldRateChange -> {
+                if (holdSpeed != null) setHoldRate(diff.toInt())
             }
             PropertyChange.HoldEnd -> {
                 val speed = holdSpeed ?: return
                 if (holdPaused) player.paused = true
                 player.playbackSpeed = speed
-                MPVLib.setPropertyBoolean("framegen-fast", false)
+                MPVLib.setPropertyInt("framegen-fast", 0)
                 holdSpeed = null
                 gestureTextView.isVisible = false
             }

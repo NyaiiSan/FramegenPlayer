@@ -111,6 +111,9 @@
 
     <string name="pref_gesture_vert_right_title">垂直拖拽（右边）</string>
 
+    <string name="pref_gesture_seek_from_title">快进或后退的起始点击次数</string>
+    <string name="hold_fast_forward">%1$d×  快进</string>
+    <string name="pref_hold_rate_help">长按以 3× 快进，按住上滑可加速至 16×，下滑降档，松手恢复原播放状态。</string>
     <string name="pref_gesture_tap_left_title">左侧连点</string>
 
     <string name="pref_gesture_tap_center_title">双击（中）</string>

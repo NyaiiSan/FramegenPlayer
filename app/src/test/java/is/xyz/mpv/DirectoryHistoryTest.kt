@@ -1,6 +1,11 @@
 package `is`.xyz.mpv
 
 import `is`.xyz.mpv.net.Share
+import `is`.xyz.mpv.net.SealedBytes
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.security.GeneralSecurityException
 import javax.crypto.KeyGenerator
 import org.junit.Assert.*
@@ -11,6 +16,58 @@ class DirectoryHistoryTest {
     private val episodes = listOf(VideoRef("第一季/第2集.mkv", "a:2"), VideoRef("第二季/第10集.mp4", "b:10"))
     private val local = DirectoryRecord(
         DirectoryOrigin(DirectoryType.LOCAL, "content://provider/tree/abc", "我的剧集"), episodes, 1)
+
+    @Test fun oldIndexAndPlaylistWithoutTimeDefaultToZero() {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeByte(1)
+            out.writeInt(1)
+            out.writeUTF(local.id)
+            local.origin.writeTo(out)
+            out.writeInt(1)
+            out.writeInt(2)
+            out.writeUTF(episodes[1].name)
+        }
+        val index = SealedBytes.encrypt(bytes.toByteArray(), "history-index", key)
+        assertEquals(HistoryEntry(local), HistoryEntry.decode(index, key).single())
+        bytes.reset()
+        DataOutputStream(bytes).use { out ->
+            out.writeByte(1)
+            out.writeUTF(local.id)
+            out.writeInt(1)
+            local.origin.writeTo(out)
+            out.writeInt(2)
+            episodes.forEach { out.writeUTF(it.name); out.writeUTF(it.documentId) }
+        }
+        assertEquals(local, DirectoryRecord.readFrom(DataInputStream(ByteArrayInputStream(bytes.toByteArray()))))
+    }
+
+    @Test fun resumeOnlyAppliesToTheMatchingEpisode() {
+        val record = local.copy(positionMs = 123_456)
+        val entries = listOf(HistoryEntry(record))
+        assertEquals(entries, HistoryEntry.decode(HistoryEntry.encode(entries, key), key))
+        assertEquals(record, DirectoryRecord.decode(record.encode(key), key))
+        assertEquals(123_456L, record.positionFor(episodes[1].copy(name = "renamed")))
+        assertEquals(0L, record.positionFor(episodes[0]))
+        assertEquals(0L, DirectoryProgress.resumeTime(123_456, 90.0))
+        assertEquals(123_456L, DirectoryProgress.resumeTime(123_456, 720.0))
+    }
+
+    @Test fun checkpointsIgnoreStartupZeroAndSaveExactExitUnlessFinished() {
+        val saved = mutableListOf<Long>()
+        val progress = DirectoryProgress("video", 123_456) { saved.add(it) }
+        progress.checkpoint(0, true) { 0.0 }
+        progress.restart(500)
+        progress.checkpoint(800, false) { 123.5 }
+        assertTrue(saved.isEmpty())
+        progress.checkpoint(10_501, false) { 133.5 }
+        progress.checkpoint(10_600, true) { 88.125 }
+        progress.end(false)
+        progress.checkpoint(10_700, true) { 0.0 }
+        assertEquals(listOf(133_500L, 88_125L), saved)
+        DirectoryProgress("video", 88_125) { saved.add(it) }.end(true)
+        assertEquals(0L, saved.last())
+    }
 
     @Test fun localSnapshotSurvivesRestartAndKeepsDocumentIds() {
         val bytes = local.encode(key)

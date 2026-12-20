@@ -41,7 +41,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         reselecting = null
         if (uri != null) {
             val app = requireContext().applicationContext
-            scanDirectory(previous = previous?.let { it.videos[it.index] }) { check ->
+            scanDirectory(previous = previous) { check ->
                 DirectoryQueue.local(app, uri, check)
             }
         }
@@ -229,8 +229,10 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         val parent = ui.history
         val row = FavoriteRowBinding.inflate(layoutInflater, parent, false)
         row.title.text = entry?.origin?.title ?: "无法读取历史播放目录"
-        row.address.text = if (entry == null) "点此重试，或通过管理清除损坏的历史" else
-            "${entry.origin.type.label}  ·  ${entry.index + 1}/${entry.count}  ·  ${entry.name}"
+        row.address.text = if (entry == null) "点此重试，或通过管理清除损坏的历史" else {
+            val resume = if (entry.positionMs > 0) "  ·  ${Utils.prettyTime((entry.positionMs / 1000).toInt())}" else ""
+            "${entry.origin.type.label}  ·  ${entry.index + 1}/${entry.count}$resume  ·  ${entry.name}"
+        }
         row.address.maxLines = 2
         row.address.ellipsize = android.text.TextUtils.TruncateAt.END
         fun open(rescan: Boolean) {
@@ -294,7 +296,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     ) {
         val app = requireContext().applicationContext
         val origin = record.origin
-        scanDirectory(restoring = !rescan, previous = record.videos[record.index],
+        scanDirectory(restoring = !rescan, previous = record,
             saveAfterOpen = if (save) share else null, form = form,
             onFailure = {
                 val local = origin.type == DirectoryType.LOCAL
@@ -402,7 +404,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     }
 
     private fun scanDirectory(
-        restoring: Boolean = false, previous: VideoRef? = null,
+        restoring: Boolean = false, previous: DirectoryRecord? = null,
         saveAfterOpen: Share? = null, form: ConnectionForm? = null, onFailure: (() -> Unit)? = null,
         browser: RemoteBrowser? = null, scan: (() -> Unit) -> DirectoryQueue.Scan
     ) {

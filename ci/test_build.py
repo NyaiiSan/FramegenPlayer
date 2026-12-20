@@ -78,6 +78,8 @@ class BuildTest(unittest.TestCase):
             register_filter.register(mpv, sdk, host)
         self.assertEqual((mpv / "meson.build").read_text().count("lsfg_npu_local.c"), 1)
         self.assertEqual((mpv / "player/command.c").read_text().count('"framegen-stats"'), 1)
+        self.assertEqual((mpv / "player/command.c").read_text().count("atomic_store(&fg_stats.fast, stride)"), 1)
+        self.assertEqual((mpv / "filters/f_decoder_wrapper.c").read_text().count("p->fg_phase++ % stride"), 1)
         self.assertEqual((mpv / "stream/stream.h").read_text().count("fg_read_failed"), 1)
         self.assertEqual((mpv / "stream/stream.c").read_text().count("fg_read_failed = true"), 1)
         self.assertEqual((mpv / "player/loadfile.c").read_text().count("mpctx->stop_play = PT_STOP"), 1)

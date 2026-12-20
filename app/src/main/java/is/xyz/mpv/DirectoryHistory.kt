@@ -58,13 +58,17 @@ internal data class DirectoryOrigin(
     }
 }
 
-internal data class VideoRef(val name: String, val documentId: String = "")
+internal data class VideoRef(val name: String, val documentId: String = "") {
+    fun matches(other: VideoRef) = if (documentId.isNotEmpty()) documentId == other.documentId else name == other.name
+}
 
 internal data class DirectoryRecord(
     val origin: DirectoryOrigin, val videos: List<VideoRef>,
-    val index: Int = 0, val id: String = UUID.randomUUID().toString()
+    val index: Int = 0, val id: String = UUID.randomUUID().toString(), val positionMs: Long = 0
 ) {
-    init { require(index in videos.indices) }
+    init { require(index in videos.indices && positionMs >= 0) }
+
+    fun positionFor(video: VideoRef) = if (videos[index].matches(video)) positionMs else 0L
 
     // Only used to migrate the separate episode cursor from the single-directory format.
     fun withCursor(cursor: String?): DirectoryRecord {
@@ -79,9 +83,10 @@ internal data class DirectoryRecord(
     }
 
     fun writeTo(out: DataOutputStream) {
-        out.writeByte(1)
+        out.writeByte(2)
         out.writeUTF(id)
         out.writeInt(index)
+        out.writeLong(positionMs)
         origin.writeTo(out)
         out.writeInt(videos.size)
         videos.forEach { out.writeUTF(it.name); out.writeUTF(it.documentId) }
@@ -90,10 +95,7 @@ internal data class DirectoryRecord(
     companion object {
         fun rescanIndex(videos: List<VideoRef>, previous: VideoRef?): Int {
             if (previous == null) return 0
-            return videos.indexOfFirst {
-                if (previous.documentId.isNotEmpty()) it.documentId == previous.documentId
-                else it.name == previous.name
-            }.coerceAtLeast(0)
+            return videos.indexOfFirst(previous::matches).coerceAtLeast(0)
         }
 
         fun decode(bytes: ByteArray, key: SecretKey): DirectoryRecord {
@@ -102,24 +104,26 @@ internal data class DirectoryRecord(
         }
 
         fun readFrom(input: DataInputStream): DirectoryRecord {
-            require(input.readUnsignedByte() == 1)
+            val version = input.readUnsignedByte().also { require(it in 1..2) }
             val id = input.readUTF()
             val index = input.readInt()
+            val positionMs = if (version >= 2) input.readLong() else 0L
             val origin = DirectoryOrigin.readFrom(input)
             val videos = List(input.readInt().also { require(it in 1..input.available() / 4) }) { VideoRef(input.readUTF(), input.readUTF()) }
-            return DirectoryRecord(origin, videos, index, id)
+            return DirectoryRecord(origin, videos, index, id, positionMs)
         }
     }
 }
 
 // Only this small index is needed to display the home screen and advance episodes.
 internal data class HistoryEntry(
-    val id: String, val origin: DirectoryOrigin, val index: Int, val count: Int, val name: String
+    val id: String, val origin: DirectoryOrigin, val index: Int, val count: Int, val name: String,
+    val positionMs: Long = 0
 ) {
-    init { require(index in 0 until count && UUID.fromString(id).toString() == id) }
+    init { require(index in 0 until count && positionMs >= 0 && UUID.fromString(id).toString() == id) }
 
     constructor(record: DirectoryRecord) : this(record.id, record.origin, record.index,
-        record.videos.size, record.videos[record.index].name)
+        record.videos.size, record.videos[record.index].name, record.positionMs)
 
     companion object {
         const val LIMIT = 20
@@ -136,7 +140,7 @@ internal data class HistoryEntry(
         fun encode(entries: List<HistoryEntry>, key: SecretKey): ByteArray {
             val bytes = ByteArrayOutputStream()
             DataOutputStream(bytes).use { out ->
-                out.writeByte(1)
+                out.writeByte(2)
                 out.writeInt(entries.size)
                 entries.forEach {
                     out.writeUTF(it.id)
@@ -144,6 +148,7 @@ internal data class HistoryEntry(
                     out.writeInt(it.index)
                     out.writeInt(it.count)
                     out.writeUTF(it.name)
+                    out.writeLong(it.positionMs)
                 }
             }
             return SealedBytes.encrypt(bytes.toByteArray(), "history-index", key)
@@ -152,13 +157,47 @@ internal data class HistoryEntry(
         fun decode(bytes: ByteArray, key: SecretKey): List<HistoryEntry> {
             val plain = SealedBytes.decrypt(bytes, "history-index", key)
             return DataInputStream(ByteArrayInputStream(plain)).use { input ->
-                require(input.readUnsignedByte() == 1)
+                val version = input.readUnsignedByte().also { require(it in 1..2) }
                 List(input.readInt().also { require(it in 0..LIMIT) }) {
                     HistoryEntry(input.readUTF(), DirectoryOrigin.readFrom(input),
-                        input.readInt(), input.readInt(), input.readUTF())
+                        input.readInt(), input.readInt(), input.readUTF(),
+                        if (version >= 2) input.readLong() else 0L)
                 }
             }
         }
+    }
+}
+
+// mpv emits property updates while loading and seeking. Do not replace a bookmark
+// with the temporary zero before playback has actually restarted.
+internal class DirectoryProgress(val uri: String, val resumeMs: Long, private val save: (Long) -> Unit) {
+    private var ready = false
+    private var stored = resumeMs
+    private var nextUpdate = 0L
+
+    companion object {
+        fun resumeTime(ms: Long, duration: Double?): Long =
+            if (duration != null && duration > 0 && ms >= duration * 1000) 0L else ms
+    }
+
+    @Synchronized fun restart(now: Long) {
+        ready = true
+        nextUpdate = now + 10_000
+    }
+
+    @Synchronized fun checkpoint(now: Long, force: Boolean, read: () -> Double?) {
+        if (!ready || (!force && now < nextUpdate)) return
+        val seconds = read()?.takeIf { it.isFinite() && it >= 0 } ?: return
+        nextUpdate = now + 10_000
+        val ms = (seconds * 1000).toLong()
+        if (ms == stored) return
+        stored = ms
+        save(ms)
+    }
+
+    @Synchronized fun end(finished: Boolean) {
+        ready = false
+        if (finished && stored != 0L) save(0)
     }
 }
 
@@ -190,7 +229,7 @@ internal object DirectoryHistory {
     }
 
     private fun load(files: SecureFiles, entry: HistoryEntry) =
-        files.read(entry.id, DirectoryRecord::decode).copy(index = entry.index)
+        files.read(entry.id, DirectoryRecord::decode).copy(index = entry.index, positionMs = entry.positionMs)
 
     private fun <T> read(app: Context, done: (Result<T>) -> Unit, block: (SecureFiles) -> T) {
         worker.execute {
@@ -202,7 +241,7 @@ internal object DirectoryHistory {
     fun list(app: Context, done: (Result<List<HistoryEntry>>) -> Unit) = read(app, done, ::entries)
 
     fun open(app: Context, entry: HistoryEntry, done: (Result<DirectoryRecord>) -> Unit) =
-        read(app, done) { load(it, entry) }
+        read(app, done) { files -> load(files, entries(files).first { it.id == entry.id }) }
 
     fun export(app: Context, done: (Result<List<DirectoryRecord>>) -> Unit) =
         read(app, done) { files -> entries(files).map { load(files, it) } }
@@ -273,14 +312,18 @@ internal object DirectoryHistory {
         }
     }
 
-    fun position(app: Context, id: String, index: Int, name: String) {
+    fun position(app: Context, id: String, index: Int, positionMs: Long, loadedName: String? = null) {
         worker.execute {
             runCatching {
                 val files = files(app)
                 val old = entries(files)
                 val entry = old.find { it.id == id } ?: return@runCatching
-                if (entry.index == index || index !in 0 until entry.count) return@runCatching
-                val updated = old.map { if (it == entry) it.copy(index = index, name = name) else it }
+                // Only FILE_LOADED may change episodes. A late progress event must not.
+                if (index !in 0 until entry.count || (entry.index != index && loadedName == null))
+                    return@runCatching
+                val current = entry.copy(index = index, name = loadedName ?: entry.name, positionMs = positionMs)
+                if (entry == current) return@runCatching
+                val updated = old.map { if (it == entry) current else it }
                 files.write(INDEX) { HistoryEntry.encode(updated, it) }
             }
         }

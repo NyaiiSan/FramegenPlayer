@@ -45,10 +45,17 @@ def instrument(mpv):
     insert(decoder, "        mpi->nominal_fps = p->fps;",
            "        atomic_fetch_add_explicit(&fg_stats.decoded, 1, memory_order_relaxed);")
     insert(decoder, "struct priv {", "    unsigned fg_phase;")
+    # Upgrade previously instrumented 3x-only checkouts in place.
+    old = decoder.read_text()
+    if "p->fg_phase++ % 3" in old:
+        decoder.write_text(old.replace("if (!atomic_load(&fg_stats.fast)) {",
+                                       "int stride = atomic_load(&fg_stats.fast);\n        if (stride <= 1) {")
+                              .replace("p->fg_phase++ % 3", "p->fg_phase++ % stride"))
     insert(decoder, "    process_output_frame(p, frame);", """    if (frame.type == MP_FRAME_VIDEO) {
-        if (!atomic_load(&fg_stats.fast)) {
+        int stride = atomic_load(&fg_stats.fast);
+        if (stride <= 1) {
             p->fg_phase = 0;
-        } else if (p->fg_phase++ % 3) {
+        } else if (p->fg_phase++ % stride) {
             mp_frame_unref(&frame);
             mp_filter_internal_mark_progress(p->decf);
             return;
@@ -75,10 +82,13 @@ static int mp_property_framegen_fast(void *ctx, struct m_property *prop,
                                      int action, void *arg)
 {
     if (action == M_PROPERTY_SET) {
-        atomic_store(&fg_stats.fast, *(bool *)arg);
+        int stride = *(int *)arg;
+        if (stride < 0 || stride > 16)
+            return M_PROPERTY_ERROR;
+        atomic_store(&fg_stats.fast, stride);
         return M_PROPERTY_OK;
     }
-    return m_property_bool_ro(action, arg, atomic_load(&fg_stats.fast));
+    return m_property_int_ro(action, arg, atomic_load(&fg_stats.fast));
 }
 
 static int mp_property_framegen_stats(void *ctx, struct m_property *prop,
@@ -95,6 +105,9 @@ static int mp_property_framegen_stats(void *ctx, struct m_property *prop,
 
 """
     text = cmd.read_text()
+    if "atomic_store(&fg_stats.fast, *(bool *)arg);" in text:
+        start = text.index("struct fg_counters fg_stats;")
+        text = text[:start] + text[text.index(marker, start):]
     if function not in text:
         if text.count(marker) != 1:
             raise ValueError("Unexpected mpv command implementation")

@@ -31,6 +31,7 @@ internal class TapSeries {
     private var last = 0L
     private var side = 0
     private var count = 0
+    var seekFrom = 3
 
     fun clear() { count = 0 }
 
@@ -46,7 +47,7 @@ internal class TapSeries {
         if (count == 1) return null
         if (mode == PropertyChange.SeekFixed && zone != 0) {
             // Don't pause and resume speculatively. Only a completed double tap pauses.
-            return if (count == 2) null else Action(PropertyChange.SeekFixed, zone * (count - 2))
+            return if (count < seekFrom) null else Action(PropertyChange.SeekFixed, zone * (count - seekFrom + 1))
         }
         clear()
         return if (mode == PropertyChange.Custom) Action(mode, zone) else Action(PropertyChange.PlayPause)
@@ -55,7 +56,7 @@ internal class TapSeries {
     fun finish(): Action? {
         val action = when (count) {
             1 -> Action(PropertyChange.ToggleControls)
-            2 -> Action(PropertyChange.PlayPause)
+            2 -> if (seekFrom == 3) Action(PropertyChange.PlayPause) else null
             else -> null
         }
         clear()
@@ -64,6 +65,30 @@ internal class TapSeries {
 
     fun position(anchor: Double, steps: Int, duration: Double): Double =
         seekTarget(anchor + 10.0 * steps, duration)
+}
+
+internal class HoldRate {
+    private val rates = intArrayOf(3, 4, 6, 8, 12, 16)
+    private var level = 0
+    private var step = 1f
+    private var anchor = 0f
+
+    fun start(y: Float, height: Float): Int {
+        level = 0
+        anchor = y
+        // Leave enough travel near the top edge and reject small finger movements.
+        step = (y / 6f).coerceIn(height * .045f, height * .08f)
+        return rates.first()
+    }
+
+    fun move(y: Float): Int? {
+        val distance = (anchor - y) / step
+        val old = level
+        while (level < rates.lastIndex && distance >= level + 1) level++
+        // Separate up/down thresholds prevent oscillation at a boundary.
+        while (level > 0 && distance < level - .25f) level--
+        return rates[level].takeIf { old != level }
+    }
 }
 
 /**

@@ -40,9 +40,12 @@ static void sendPropertyUpdateToJava(JNIEnv *env, mpv_event_property *prop)
         env->DeleteLocalRef(jvalue);
 }
 
-static void sendEventToJava(JNIEnv *env, int event)
+static void sendEventToJava(JNIEnv *env, const mpv_event *event)
 {
-    env->CallStaticVoidMethod(mpv_MPVLib, mpv_MPVLib_event, event);
+    jint reason = -1;
+    if (event->event_id == MPV_EVENT_END_FILE && event->data)
+        reason = static_cast<const mpv_event_end_file *>(event->data)->reason;
+    env->CallStaticVoidMethod(mpv_MPVLib, mpv_MPVLib_event, (jint)event->event_id, reason);
 }
 
 static void sendLogMessageToJava(JNIEnv *env, mpv_event_log_message *msg)
@@ -100,7 +103,7 @@ void *event_thread(void *arg)
             break;
         default:
             ALOGV("event: %s\n", mpv_event_name(mp_event->event_id));
-            sendEventToJava(env, mp_event->event_id);
+            sendEventToJava(env, mp_event);
             break;
         }
     }

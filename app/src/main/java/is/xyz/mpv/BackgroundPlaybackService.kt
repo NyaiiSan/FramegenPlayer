@@ -163,7 +163,7 @@ class BackgroundPlaybackService : Service(), MPVLib.EventObserver {
         refreshNotification()
     }
 
-    override fun event(eventId: Int) {
+    override fun event(eventId: Int, endReason: Int) {
         if (eventId == MpvEvent.MPV_EVENT_SHUTDOWN)
             stopSelf()
     }

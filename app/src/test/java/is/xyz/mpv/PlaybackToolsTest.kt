@@ -62,6 +62,40 @@ class PlaybackToolsTest {
         assertEquals(34.0, taps.position(30.0, 2, 35.0), 0.0)
     }
 
+    @Test fun doubleTapSeekingKeepsCenterPauseAndNeverQueuesAnExtraPause() {
+        val taps = TapSeries().apply { seekFrom = 2 }
+        for (side in listOf(-1, 1)) {
+            assertNull(taps.tap(side, 0, PropertyChange.SeekFixed))
+            assertEquals(side, taps.tap(side, 120, PropertyChange.SeekFixed)?.amount)
+            assertNull(taps.finish())
+            assertNull(taps.tap(side, 600, PropertyChange.SeekFixed))
+            for (step in 1..4)
+                assertEquals(TapSeries.Action(PropertyChange.SeekFixed, side * step),
+                    taps.tap(side, 600L + 110 * step, PropertyChange.SeekFixed))
+            assertNull(taps.finish())
+        }
+        assertNull(taps.tap(0, 1200, PropertyChange.PlayPause))
+        assertEquals(PropertyChange.PlayPause, taps.tap(0, 1320, PropertyChange.PlayPause)?.change)
+    }
+
+    @Test fun holdRateStepsUpAndDownWithoutJitterAndResetsOnNewPress() {
+        val rate = HoldRate()
+        assertEquals(3, rate.start(600f, 1000f))
+        assertNull(rate.move(550f))
+        assertEquals(4, rate.move(519f))
+        assertNull(rate.move(525f))
+        assertEquals(6, rate.move(440f))
+        assertEquals(8, rate.move(360f))
+        assertEquals(12, rate.move(280f))
+        assertEquals(16, rate.move(200f))
+        assertNull(rate.move(0f))
+        assertEquals(8, rate.move(350f))
+        assertEquals(3, rate.move(700f))
+        assertEquals(16, rate.move(0f))
+        assertEquals(3, rate.start(300f, 1000f))
+        assertNull(rate.move(300f))
+    }
+
     @Test fun seekingNeverReachesTheContainerEnd() {
         assertEquals(0.0, seekTarget(-5.0, 35.0), 0.0)
         assertEquals(10.0, seekTarget(10.0, 35.0), 0.0)

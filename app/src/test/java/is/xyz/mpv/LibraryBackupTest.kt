@@ -13,7 +13,8 @@ class LibraryBackupTest {
         listOf(VideoRef("第一季/01.mp4"), VideoRef("第一季/02.mp4")), 1)
 
     @Test fun archivePreservesCredentialsReferencesAndPositionWithoutDeviceKeys() {
-        val recent = listOf(history, history.copy(origin = DirectoryOrigin.network(dav, listOf("电影"))))
+        val recent = listOf(history.copy(positionMs = 523_987),
+            history.copy(origin = DirectoryOrigin.network(dav, listOf("电影")), positionMs = 130_123))
         val data = LibraryBackup(listOf(smb, dav), recent)
         val archive = data.encode(password)
         assertFalse(archive.contentEquals(data.encode(password)))

@@ -141,6 +141,9 @@
     <string name="pref_gesture_vert_right_title">Vertical drag (right side)</string>
     <string name="pref_gesture_vert_right_default" translatable="false">volume</string>
 
+    <string name="pref_gesture_seek_from_title">Taps to start seeking</string>
+    <string name="hold_fast_forward">%1$d×  Fast forward</string>
+    <string name="pref_hold_rate_help">Hold to play at 3×. Slide up to increase speed up to 16× or down to slow down. Release to restore playback.</string>
     <string name="pref_gesture_tap_left_title">Repeated taps (left)</string>
     <string name="pref_gesture_tap_left_default" translatable="false">seek</string>
 

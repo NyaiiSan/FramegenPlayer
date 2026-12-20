@@ -144,14 +144,15 @@ internal object DirectoryQueue {
     private val pending = ConcurrentHashMap<String, Queue>()
     private val active = ConcurrentHashMap<String, Queue>()
 
-    fun prepare(ctx: Context, scan: Scan, previous: VideoRef?, check: () -> Unit): String {
+    fun prepare(ctx: Context, scan: Scan, previous: DirectoryRecord?, check: () -> Unit): String {
         // The mpv unload guard in ci/register_filter.py only applies to remote queues.
         val token = (if (scan.origin.type == DirectoryType.LOCAL) "" else "net-") + UUID.randomUUID()
         val entries = linkedMapOf<String, Video>()
         val sorted = if (scan.restoredIndex != null) scan.items
             else scan.items.sortedBy { VideoFiles.sortKey(it.ref.name) }
         val refs = sorted.map { it.ref }
-        val start = scan.restoredIndex ?: DirectoryRecord.rescanIndex(refs, previous)
+        val start = scan.restoredIndex ?: DirectoryRecord.rescanIndex(refs, previous?.let { it.videos[it.index] })
+        val resume = previous?.positionFor(refs[start]) ?: 0L
         val file = File.createTempFile("framegen-", ".m3u8", ctx.cacheDir)
         try {
             file.bufferedWriter().use { writer ->
@@ -171,7 +172,7 @@ internal object DirectoryQueue {
             entries["fgvideo://$token/playlist.m3u8"] = Video(VideoRef("playlist.m3u8")) {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             }
-            pending[token] = Queue(file, entries, DirectoryRecord(scan.origin, refs, start))
+            pending[token] = Queue(file, entries, DirectoryRecord(scan.origin, refs, start, positionMs = resume))
             Handler(Looper.getMainLooper()).postDelayed({ discard(token) }, 30000)
             return token
         } catch (e: Exception) {
@@ -211,16 +212,20 @@ internal object DirectoryQueue {
     }
 
     // Record successful playback, not stream opens (mpv can prefetch the next episode).
-    fun fileLoaded(app: Context, uri: String) {
-        val queue = active[uri.removePrefix("fgvideo://").substringBefore('/')] ?: return
-        if (uri !in queue.entries) return
-        val index = uri.substringAfterLast('/').substringBefore('.').toIntOrNull() ?: return
+    fun fileLoaded(app: Context, uri: String, duration: Double?): DirectoryProgress? {
+        val queue = active[uri.removePrefix("fgvideo://").substringBefore('/')] ?: return null
+        if (uri !in queue.entries) return null
+        val index = uri.substringAfterLast('/').substringBefore('.').toIntOrNull() ?: return null
+        val record = queue.record
+        val resume = if (!queue.saved && index == record.index)
+            DirectoryProgress.resumeTime(record.positionMs, duration) else 0L
         if (!queue.saved) {
             queue.saved = true
-            DirectoryHistory.save(app, queue.record.copy(index = index))
+            DirectoryHistory.save(app, record.copy(index = index, positionMs = resume))
         } else {
-            DirectoryHistory.position(app, queue.record.id, index, queue.record.videos[index].name)
+            DirectoryHistory.position(app, record.id, index, 0, record.videos[index].name)
         }
+        return DirectoryProgress(uri, resume) { ms -> DirectoryHistory.position(app, record.id, index, ms) }
     }
 
     fun clear() {

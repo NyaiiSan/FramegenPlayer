@@ -19,6 +19,7 @@ enum class PropertyChange {
     /* Tap gestures */
     ToggleControls,
     HoldStart,
+    HoldRateChange,
     HoldEnd,
     SeekFixed,
     PlayPause,
@@ -45,6 +46,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
     private var stateDirection = 0
 
     val series = TapSeries()
+    private val holdRate = HoldRate()
     private val handler = Handler(Looper.getMainLooper())
     private val settleTaps = Runnable {
         series.finish()?.let { sendPropertyChange(it.change, it.amount.toFloat()) }
@@ -53,7 +55,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
         if (state == State.Down && !moved) {
             series.clear()
             state = State.Holding
-            sendPropertyChange(PropertyChange.HoldStart, 0f)
+            sendPropertyChange(PropertyChange.HoldStart, holdRate.start(lastPos.y, height).toFloat())
         }
     }
     private var moved = false
@@ -146,27 +148,24 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
         assertFloat(initialPos.x, initialPos.y)
         val dx = p.x - initialPos.x
         val dy = p.y - initialPos.y
-        val dr = if (stateDirection == 0) (dx / width) else (-dy / height)
-
-        when (state) {
-            State.Up, State.Holding -> {}
-            State.Down -> {
-                // we might get into one of Control states if user moves enough
-                if (abs(dx) > trigger) {
-                    state = gestureHoriz
-                    stateDirection = 0
-                } else if (abs(dy) > trigger) {
-                    state = if (initialPos.x > width / 2) gestureVertRight else gestureVertLeft
-                    stateDirection = 1
-                }
-                // send Init so that it has a chance to cache values before we start modifying them
-                if (abs(dx) > trigger || abs(dy) > trigger) {
-                    moved = true
-                    handler.removeCallbacks(hold)
-                    series.clear()
-                }
-                if (state != State.Down) sendPropertyChange(PropertyChange.Init, 0f)
+        if (state == State.Down) {
+            if (abs(dx) <= trigger && abs(dy) <= trigger) return false
+            moved = true
+            handler.removeCallbacks(hold)
+            series.clear()
+            if (abs(dx) > abs(dy)) {
+                state = gestureHoriz
+                stateDirection = 0
+            } else {
+                state = if (initialPos.x > width / 2) gestureVertRight else gestureVertLeft
+                stateDirection = 1
             }
+            if (state != State.Down) sendPropertyChange(PropertyChange.Init, 0f)
+        }
+        // Send the first value in the same event that establishes the direction.
+        val dr = if (stateDirection == 0) (dx / width) else (-dy / height)
+        when (state) {
+            State.Up, State.Down, State.Holding -> return false
             State.ControlSeek ->
                 sendPropertyChange(PropertyChange.Seek, CONTROL_SEEK_MAX * dr)
             State.ControlVolume ->
@@ -174,7 +173,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
             State.ControlBright ->
                 sendPropertyChange(PropertyChange.Bright, CONTROL_BRIGHT_MAX * dr)
         }
-        return state != State.Up && state != State.Down
+        return true
     }
 
     private fun sendPropertyChange(p: PropertyChange, diff: Float) {
@@ -203,6 +202,7 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
         tapGestureLeft = map2[get("gesture_tap_left", R.string.pref_gesture_tap_left_default)]
         tapGestureCenter = map2[get("gesture_tap_center", R.string.pref_gesture_tap_center_default)]
         tapGestureRight = map2[get("gesture_tap_right", R.string.pref_gesture_tap_right_default)]
+        series.seekFrom = if (prefs.getString("gesture_seek_from", "3") == "2") 2 else 3
     }
 
     fun onTouchEvent(e: MotionEvent): Boolean {
@@ -228,8 +228,13 @@ internal class TouchGestures(private val observer: TouchGesturesObserver) {
                 state = State.Down
                 handler.postDelayed(hold, 400)
             }
-            MotionEvent.ACTION_MOVE -> if (state != State.Up && state != State.Holding)
-                processMovement(point)
+            MotionEvent.ACTION_MOVE -> when (state) {
+                State.Up -> Unit
+                State.Holding -> holdRate.move(point.y)?.let {
+                    sendPropertyChange(PropertyChange.HoldRateChange, it.toFloat())
+                }
+                else -> processMovement(point)
+            }
             MotionEvent.ACTION_UP -> {
                 handler.removeCallbacks(hold)
                 if (state == State.Down) processMovement(point)

@@ -7,7 +7,8 @@
 // the player thread, decoded images and EGL swaps are counted on other threads.
 struct fg_counters {
     atomic_uint decoded, submitted, presented;
-    atomic_bool verified, fast;
+    atomic_bool verified;
+    atomic_int fast; // 0 for normal playback, otherwise the hold-to-scan stride
     atomic_int_fast64_t until;
 };
 extern struct fg_counters fg_stats;
