@@ -1385,6 +1385,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private val anvilLog = object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
+            if (text.trim() == "FrameGen: remote queue read failed") {
+                runOnUiThread { showToast("网络视频读取失败，已停止连播。请检查连接后重新打开目录。") }
+                return
+            }
             if (!text.contains("FrameGen: ") && !text.contains("ANVIL: bypass") &&
                 !text.contains("LSFG Tier 2: unavailable") && !text.contains("LSFG Vulkan: unavailable")) return
             eventUiHandler.post {
@@ -2314,8 +2318,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             PropertyChange.SeekFixed -> {
                 if (kotlin.math.abs(diff) == 1f) tapAnchor = player.timePos ?: psc.positionSec.toDouble()
                 val steps = diff.toInt()
-                val target = seekTarget(gestures.series.position(tapAnchor, steps,
-                    psc.duration / 1000.0), psc.duration / 1000.0)
+                val target = gestures.series.position(tapAnchor, steps, psc.duration / 1000.0)
                 MPVLib.command(arrayOf("seek", target.toString(), "absolute+exact"))
                 val sign = if (steps > 0) "+" else ""
                 gestureTextView.text = "$sign${steps * 10} 秒   ·   ${Utils.prettyTime(target.toInt())}"

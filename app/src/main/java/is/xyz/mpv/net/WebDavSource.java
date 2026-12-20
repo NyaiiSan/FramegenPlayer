@@ -147,17 +147,28 @@ public final class WebDavSource implements NetworkSource {
     }
 
     // Verify seek support before giving mpv a descriptor. Never accept a full 200 body for a seek.
-    private long fetch(HttpUrl url, long offset, int count, long expected, byte[] data, int start)
+    private static final class Version {
+        final long size;
+        final String tag;
+        Version(long size, String tag) { this.size = size; this.tag = tag; }
+    }
+
+    private Version fetch(HttpUrl url, long offset, int count, Version expected, byte[] data, int start)
             throws IOException {
         long end = offset + count - 1;
         Request req = request(url).header("Range", "bytes=" + offset + "-" + end).build();
         try (Response res = client.newCall(req).execute()) {
+            if (res.code() >= 500 || res.code() == 408 || res.code() == 429)
+                throw new IOException("WebDAV HTTP " + res.code());
             Matcher range = RANGE.matcher(res.header("Content-Range", ""));
             if (res.code() != 206 || !range.matches() || Long.parseLong(range.group(1)) != offset ||
                     Long.parseLong(range.group(2)) != end)
-                throw new IOException("WebDAV 服务器未正确支持分段读取 · HTTP " + res.code());
+                throw new PermanentFailure("WebDAV 服务器未正确支持分段读取 · HTTP " + res.code());
             long size = Long.parseLong(range.group(3));
-            if (size <= end || (expected >= 0 && expected != size)) throw new IOException("文件大小已变化");
+            String tag = res.header("ETag", res.header("Last-Modified"));
+            if (size <= end || (expected != null && (expected.size != size ||
+                    (expected.tag != null && tag != null && !expected.tag.equals(tag)))))
+                throw new PermanentFailure("远程文件已变化");
             InputStream stream = res.body().byteStream();
             int done = 0;
             while (done < count) {
@@ -165,17 +176,18 @@ public final class WebDavSource implements NetworkSource {
                 if (n <= 0) throw new IOException("视频传输中断");
                 done += n;
             }
-            return size;
+            return new Version(size, tag);
         }
     }
 
     @Override public RemoteFile open(List<String> path) throws IOException {
         HttpUrl url = resolve(path, false);
-        long size = fetch(url, 0, 1, -1, new byte[1], 0);
+        Version version = fetch(url, 0, 1, null, new byte[1], 0);
         return new RemoteFile() {
-            public long length() { return size; }
+            public long length() { return version.size; }
+            public String revision() { return version.tag; }
             public int read(long offset, byte[] data, int start, int count) throws IOException {
-                fetch(url, offset, count, size, data, start);
+                fetch(url, offset, count, version, data, start);
                 return count;
             }
             public void close() {}

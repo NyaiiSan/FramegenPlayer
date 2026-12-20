@@ -57,6 +57,10 @@ class BuildTest(unittest.TestCase):
         (mpv / "filters").mkdir()
         (mpv / "video/out/opengl").mkdir(parents=True)
         (mpv / "player").mkdir()
+        (mpv / "stream").mkdir()
+        (mpv / "stream/stream.h").write_text("typedef struct stream {")
+        (mpv / "stream/stream.c").write_text("        res = s->fill_buffer(s, buf, len);")
+        (mpv / "player/loadfile.c").write_text("terminate_playback:")
         (mpv / "filters/f_decoder_wrapper.c").write_text(
             '#include "osdep/timer.h"\nstruct priv {\n        mpi->nominal_fps = p->fps;\n    process_output_frame(p, frame);')
         (mpv / "video/out/opengl/context_android.c").write_text(
@@ -74,6 +78,9 @@ class BuildTest(unittest.TestCase):
             register_filter.register(mpv, sdk, host)
         self.assertEqual((mpv / "meson.build").read_text().count("lsfg_npu_local.c"), 1)
         self.assertEqual((mpv / "player/command.c").read_text().count('"framegen-stats"'), 1)
+        self.assertEqual((mpv / "stream/stream.h").read_text().count("fg_read_failed"), 1)
+        self.assertEqual((mpv / "stream/stream.c").read_text().count("fg_read_failed = true"), 1)
+        self.assertEqual((mpv / "player/loadfile.c").read_text().count("mpctx->stop_play = PT_STOP"), 1)
         self.assertEqual((mpv / "video/out/opengl/context_android.c").read_text().count('fg_swap('), 1)
         self.assertEqual((mpv / "filters/user_filters.c").read_text().count("&vf_anvil,"), 1)
         self.assertEqual((mpv / "meson.build").read_text().count("vf_anvil.c"), 1)

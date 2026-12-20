@@ -42,13 +42,7 @@ internal object DirectoryQueue {
     }
 
     private fun networkVideo(ctx: Context, share: Share, root: List<String>, ref: VideoRef) = Video(ref) {
-        val connection = share.open()
-        try {
-            RemotePlayback.descriptor(ctx, connection, connection.open(root + ref.name.split('/')))
-        } catch (e: Exception) {
-            runCatching { connection.close() }
-            throw e
-        }
+        RemotePlayback.descriptor(ctx, share, root + ref.name.split('/'))
     }
 
     fun local(ctx: Context, tree: Uri, check: () -> Unit): Scan {
@@ -151,7 +145,8 @@ internal object DirectoryQueue {
     private val active = ConcurrentHashMap<String, Queue>()
 
     fun prepare(ctx: Context, scan: Scan, previous: VideoRef?, check: () -> Unit): String {
-        val token = UUID.randomUUID().toString()
+        // The mpv unload guard in ci/register_filter.py only applies to remote queues.
+        val token = (if (scan.origin.type == DirectoryType.LOCAL) "" else "net-") + UUID.randomUUID()
         val entries = linkedMapOf<String, Video>()
         val sorted = if (scan.restoredIndex != null) scan.items
             else scan.items.sortedBy { VideoFiles.sortKey(it.ref.name) }

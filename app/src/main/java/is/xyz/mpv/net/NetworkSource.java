@@ -17,7 +17,13 @@ public interface NetworkSource extends Closeable {
 
     interface RemoteFile extends Closeable {
         long length();
+        default String revision() { return null; }
         int read(long offset, byte[] dest, int start, int count) throws IOException;
+    }
+
+    /** Reopening the same path cannot safely repair this failure. */
+    final class PermanentFailure extends IOException {
+        public PermanentFailure(String message) { super(message); }
     }
 
     List<Entry> list(List<String> path) throws IOException;

@@ -10,7 +10,10 @@ import android.os.ProxyFileDescriptorCallback
 import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
+import android.util.Log
 import `is`.xyz.mpv.net.NetworkSource
+import `is`.xyz.mpv.net.PlaybackFile
+import `is`.xyz.mpv.net.Share
 import java.util.UUID
 
 /** A one-use capability keeps credentials, paths and raw descriptors out of Intents. */
@@ -19,21 +22,29 @@ internal object RemotePlayback {
     private val pending = mutableMapOf<String, ParcelFileDescriptor>()
 
     // Called from the connection worker. The last close of this descriptor ends the session.
-    fun descriptor(context: Context, source: NetworkSource, file: NetworkSource.RemoteFile): ParcelFileDescriptor {
+    fun descriptor(context: Context, share: Share, path: List<String>): ParcelFileDescriptor {
+        val protocol = if (share.smb) "SMB" else "WebDAV"
+        val file = PlaybackFile(path, share::open, onRetry = { offset, attempt, error ->
+            Log.w("RemotePlayback", "$protocol retry=$attempt offset=$offset error=${error.javaClass.simpleName}")
+        })
         val thread = HandlerThread("FrameGen-Read").apply { start() }
         val window = NetworkSource.Window(file)
         val callback = object : ProxyFileDescriptorCallback() {
+            private var failed = false
             override fun onGetSize() = file.length()
             override fun onRead(offset: Long, size: Int, data: ByteArray): Int =
                 try {
                     window.read(offset, size, data)
                 } catch (e: Exception) {
+                    if (!failed) {
+                        failed = true
+                        Log.e("RemotePlayback", "$protocol failed offset=$offset length=${file.length()} error=${e.javaClass.simpleName}")
+                    }
                     throw ErrnoException("remote read", OsConstants.EIO, e)
                 }
 
             override fun onRelease() {
-                runCatching { file.close() }
-                runCatching { source.close() }
+                file.close()
                 thread.quitSafely()
             }
         }

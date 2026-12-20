@@ -1,6 +1,7 @@
 package is.xyz.mpv.net;
 
 import com.hierynomus.msfscc.FileAttributes;
+import com.hierynomus.msfscc.fileinformation.FileAllInformation;
 import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation;
 import com.hierynomus.msdtyp.AccessMask;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;
@@ -39,8 +40,10 @@ public final class SmbSource implements NetworkSource {
             root.add(part);
         }
         if (root.isEmpty()) throw new IOException("需要指定共享名");
-        client = new SMBClient(SmbConfig.builder().withTimeout(20, TimeUnit.SECONDS)
-                .withSoTimeout(30, TimeUnit.SECONDS).build());
+        // SMBJ's packet reader waits even when no requests are outstanding. A socket
+        // timeout breaks an idle session when paused or playing from the mpv cache.
+        // Keep the per-request timeout and the default connection timeout.
+        client = new SMBClient(SmbConfig.builder().withTimeout(20, TimeUnit.SECONDS).build());
         try {
             String host = uri.getHost();
             if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
@@ -80,9 +83,12 @@ public final class SmbSource implements NetworkSource {
                 SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN,
                 EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
         try {
-            long size = file.getFileInformation().getStandardInformation().getEndOfFile();
+            FileAllInformation info = file.getFileInformation();
+            long size = info.getStandardInformation().getEndOfFile();
+            String modified = Long.toString(info.getBasicInformation().getLastWriteTime().getWindowsTimeStamp());
             return new RemoteFile() {
                 public long length() { return size; }
+                public String revision() { return modified; }
                 public int read(long offset, byte[] data, int start, int count) throws IOException {
                     return file.read(data, offset, start, count);
                 }

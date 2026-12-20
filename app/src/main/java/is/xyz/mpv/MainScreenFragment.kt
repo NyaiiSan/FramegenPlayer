@@ -484,16 +484,13 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             var fd: ParcelFileDescriptor? = null
             var entries = emptyList<NetworkSource.Entry>()
             val failure = runCatching {
-                val source = share.open()
-                try {
-                    if (directory) {
+                if (directory) {
+                    share.open().use { source ->
                         entries = source.list(path).sortedWith(
                             compareByDescending<NetworkSource.Entry> { it.directory }.thenBy { it.name.lowercase() })
-                    } else {
-                        fd = RemotePlayback.descriptor(app, source, source.open(path))
                     }
-                } finally {
-                    if (fd == null) source.close()
+                } else {
+                    fd = RemotePlayback.descriptor(app, share, path)
                 }
             }.exceptionOrNull()
             main.post {

@@ -15,7 +15,31 @@ def insert(path, anchor, line):
     path.write_text(s.replace(anchor, anchor + "\n" + line))
 
 
+def guard_remote_queue(mpv):
+    # mpv maps both negative reads and zero bytes to EOF. Retain the error on
+    # the specific stream (never globally: the next episode can be prefetched).
+    insert(mpv / "stream/stream.h", "typedef struct stream {",
+           "    _Atomic bool fg_read_failed;")
+    insert(mpv / "stream/stream.c", "        res = s->fill_buffer(s, buf, len);",
+           "    if (res < 0)\n        s->fg_read_failed = true;")
+    insert(mpv / "player/loadfile.c", "terminate_playback:", """
+    // A failed remote open or exhausted read retries must not consume the queue.
+    // Preserve explicit playlist commands, cancellation and ordinary zero-byte EOF.
+    if ((!mpctx->stop_play || mpctx->stop_play == AT_END_OF_FILE ||
+         mpctx->stop_play == PT_ERROR) && mpctx->filename &&
+        strncmp(mpctx->filename, "fgvideo://net-", sizeof("fgvideo://net-") - 1) == 0)
+    {
+        struct stream *fg_stream = mpctx->demuxer ? mpctx->demuxer->stream : NULL;
+        if ((fg_stream && fg_stream->fg_read_failed) ||
+            (!mpctx->demuxer && mpctx->error_playing == MPV_ERROR_LOADING_FAILED)) {
+            MP_ERR(mpctx, "FrameGen: remote queue read failed\\n");
+            mpctx->stop_play = PT_STOP;
+        }
+    }""")
+
+
 def instrument(mpv):
+    guard_remote_queue(mpv)
     decoder = mpv / "filters/f_decoder_wrapper.c"
     insert(decoder, '#include "osdep/timer.h"', '#include "video/filter/fg_counters.h"')
     insert(decoder, "        mpi->nominal_fps = p->fps;",
