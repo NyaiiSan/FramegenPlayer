@@ -22,12 +22,21 @@ internal class LsfgModel(val bits: Int) {
         else -> preferred
     }
 
-    fun message() = when {
-        !usable && fourthCandidate -> "检测到疑似 LSFG 4 资源，缺少可用的兼容模型。已保留原文件"
-        !usable -> "没有找到可用的 LSFG 着色器，已保留原文件"
-        gpuOnly -> "已导入 LSFG 3，当前文件仅支持 GPU"
-        npuOnly -> "已导入 LSFG 3，当前文件仅支持 NPU"
-        else -> "已识别 LSFG 3 的 NPU 和 GPU 资源，首次播放时检查设备支持"
+    fun message() = buildString {
+        fun status(flag: Int, failure: Int) = when {
+            bits and flag != 0 -> "初始化通过"
+            bits and failure != 0 -> "本机初始化失败"
+            else -> "未找到兼容模型"
+        }
+        appendLine("NPU · ${status(2, 32)}")
+        appendLine("GPU · ${status(1, 16)}")
+        if (fourthCandidate) appendLine("检测到疑似 LSFG 4 资源，暂不支持该版本。")
+        append(when {
+            !usable -> "两种方式均不可用，未替换原文件。"
+            gpuOnly -> "将使用 GPU 补帧。"
+            npuOnly -> "将使用 NPU 补帧。"
+            else -> "将按设置中的硬件偏好补帧。"
+        })
     }
 }
 
@@ -36,8 +45,8 @@ internal object FrameGen {
     const val LSFG = "framegen_lsfg"
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
-    // Re-probe imports from GPU-only DXBC builds once, without changing the user's preference.
-    private const val LSFG_FEATURES = "lsfg_dll_features_v2"
+    // Older versions only checked shader resources, not device initialization.
+    private const val LSFG_FEATURES = "lsfg_dll_features_v3"
     fun dll(ctx: Context) = File(ctx.noBackupFilesDir, "Lossless.dll")
     fun params(ctx: Context) = File(ctx.noBackupFilesDir, "lsfg-params")
     fun multiplier(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -49,18 +58,25 @@ internal object FrameGen {
     fun lsfgHardware(ctx: Context) = model(ctx).hardware(FrameGenHardware.from(PreferenceManager
         .getDefaultSharedPreferences(ctx).getString(LSFG_HARDWARE, FrameGenHardware.NPU.value)))
 
-    @Synchronized fun checkOlderImport(ctx: Context): Boolean {
+    private fun probe(ctx: Context, path: String) =
+        MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath)
+
+    fun needsCheck(ctx: Context) = dll(ctx).isFile &&
+        !PreferenceManager.getDefaultSharedPreferences(ctx).contains(LSFG_FEATURES)
+
+    @Synchronized fun checkInstalled(ctx: Context, recheck: Boolean): LsfgModel {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-        val file = dll(ctx)
-        if (!file.isFile || prefs.contains(LSFG_FEATURES)) return false
-        val flags = MPVLib.probeLsfg(file.absolutePath)
-        prefs.edit().putInt(LSFG_FEATURES, flags).apply()
-        return true
+        if (!recheck && !needsCheck(ctx)) return model(ctx)
+        val model = LsfgModel(probe(ctx, dll(ctx).absolutePath))
+        val editor = prefs.edit().putInt(LSFG_FEATURES, model.bits)
+        if (recheck && model.usable) editor.putBoolean(LSFG, true)
+        editor.apply()
+        return model
     }
 
     @Synchronized fun importDll(ctx: Context, uri: Uri): LsfgModel {
         val model = requireNotNull(ctx.contentResolver.openInputStream(uri)).use {
-            stageDll(dll(ctx), it, MPVLib::probeLsfg)
+            stageDll(dll(ctx), it) { path -> probe(ctx, path) }
         }
         if (model.usable) PreferenceManager.getDefaultSharedPreferences(ctx).edit()
             .putInt(LSFG_FEATURES, model.bits).putBoolean(LSFG, true).apply()
@@ -72,7 +88,7 @@ internal object FrameGen {
         if (file.exists() && !file.delete()) return false
         PreferenceManager.getDefaultSharedPreferences(ctx).edit()
             .remove(LSFG_FEATURES).putBoolean(LSFG, false).apply()
-        MPVLib.probeLsfg(null)
+        MPVLib.probeLsfg(null, null, null)
         return params(ctx).deleteRecursively()
     }
 

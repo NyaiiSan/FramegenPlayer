@@ -163,8 +163,7 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         // vo: mpv renders via GLES. ANVIL uses Vulkan compute independently.
         setVo("gpu-next")
 
-        // Avoid starting MediaCodec only to reopen the same stream for frame generation.
-        val hwdec = if (FrameGen.multiplier(context) > 1) "no" else normalDecoder
+        val hwdec = FrameGenDecoder.initial(normalDecoder, FrameGen.multiplier(context) > 1)
         // Enable MV export from FFmpeg decoder
         MPVLib.setOptionString("vd-lavc-o", "flags2=+export_mvs")
         // MPVActivity enables the filter after inspecting decoded video parameters.
@@ -223,6 +222,7 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         MPVLib.setOptionString("gpu-context", "android")
         MPVLib.setOptionString("opengl-es", "yes")
         MPVLib.setOptionString("hwdec", hwdec)
+        MPVLib.setOptionString("hwdec-software-fallback", "yes")
         MPVLib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
         MPVLib.setOptionString("ao", "audiotrack,opensles")
         MPVLib.setOptionString("audio-set-media-role", "yes")
@@ -416,8 +416,8 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         set(progress) = MPVLib.setPropertyDouble("time-pos", progress!!)
 
     /** name of currently active hardware decoder or "no" */
-    val hwdecActive: String
-        get() = MPVLib.getPropertyString("hwdec-current") ?: "no"
+    val hwdecActive: String?
+        get() = MPVLib.getPropertyString("hwdec-current")
 
     var playbackSpeed: Double?
         get() = MPVLib.getPropertyDouble("speed")

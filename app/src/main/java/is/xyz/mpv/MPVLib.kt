@@ -17,7 +17,7 @@ object MPVLib {
 
     external fun create(appctx: Context)
     /** Returns LSFG model flags. Passing null releases the in-process translation cache. */
-    external fun probeLsfg(path: String?): Int
+    external fun probeLsfg(path: String?, dspDir: String?, paramsDir: String?): Int
     @JvmStatic fun openDirectoryVideo(uri: String): Int = DirectoryQueue.open(uri)
     external fun init()
     external fun destroy()

@@ -25,61 +25,75 @@ internal data class FrameGenInput(
     }
 }
 
-internal data class FrameGenPlan(val reason: String = "", val switchTo: String? = null)
+internal data class FrameGenPlan(
+    val reason: String = "", val switchTo: String? = null, val notifyFallback: Boolean = false
+)
 
-/** Remember the normal decoder while interpolation borrows software frames. */
+/** Keep the user's normal playback choice separate from per-file recovery. */
 internal class FrameGenDecoder {
-    var preferred = "no"
-    private var manualHardware = false
+    companion object {
+        const val COPY = "mediacodec-copy"
+        fun initial(preferred: String, requested: Boolean) =
+            if (requested && preferred != "no") COPY else preferred
+    }
+
+    var preferred = "mediacodec"
     private var failed: String? = null
-    private var switching = false
+    private var softwareOnly = false
+    private var notified = false
 
     fun retry() {
         failed = null
-        manualHardware = false
-        switching = false
+        softwareOnly = false
+        notified = false
     }
 
-    fun choose(decoder: String, requested: Boolean) {
+    fun choose(decoder: String) {
         retry()
         preferred = decoder
-        manualHardware = requested && decoder != "no"
     }
 
-    fun fail(reason: String) { failed = reason }
+    fun conversionFailed(active: String?) {
+        if (active == COPY) softwareOnly = true
+        else failed = "像素格式转换失败，已恢复原始画面"
+    }
 
     fun plan(input: FrameGenInput, requested: Boolean, lsfg: Boolean, option: String,
-             hwActive: Boolean, engineError: String? = null): FrameGenPlan {
-        fun original(reason: String): FrameGenPlan {
-            switching = false
-            return FrameGenPlan(reason, preferred.takeIf { option != it })
-        }
+             active: String?, engineError: String? = null): FrameGenPlan {
+        fun original(reason: String) = FrameGenPlan(reason, preferred.takeIf { option != it })
         if (!requested) return original("")
         val blocked = input.restriction(lsfg) ?: engineError ?: failed
         if (blocked != null) {
-            // Some hardware surfaces omit HDR metadata after the decoder is restored.
-            if (input.hdr) fail(blocked)
+            // A restored hardware surface can omit the original frame metadata.
+            if (input.hdr || input.interlaced) failed = blocked
             return original(blocked)
         }
-        if (manualHardware) return original("已选择硬件解码，重新选择补帧倍率可自动切换到软件解码")
-        if (!input.ready) return FrameGenPlan("等待视频信息")
 
-        if (hwActive || input.pixel == "mediacodec") {
-            if (option != "no" && !switching) {
-                preferred = option
-                switching = true
+        // Don't bounce back into copy mode during reconfiguration of a blocked video.
+        if (!input.ready) return FrameGenPlan("等待视频信息")
+        val target = if (softwareOnly) "no" else initial(preferred, true)
+        if (option != target) {
+            return FrameGenPlan(if (target == COPY) "正在切换到硬解回读" else "正在切换到软件解码", target)
+        }
+        // During reinit mpv has no hwdec-current until a decoder produces a frame.
+        // "no" is a real software frame, including mpv's own automatic fallback.
+        if (active == null) return FrameGenPlan("等待视频信息")
+        if (active != "no" && active != target) return FrameGenPlan("正在等待解码器切换")
+        if (active == "no" && input.pixel == "mediacodec") return FrameGenPlan("正在等待软件解码输出")
+
+        if (!input.supported) {
+            if (active == COPY) {
+                softwareOnly = true
                 return FrameGenPlan("正在切换到软件解码", "no")
             }
-            return FrameGenPlan("正在等待软件解码输出")
-        }
-        switching = false
-        if (!input.supported) {
             // Remember this until a retry or file change. Restoring MediaCodec must
             // not start an endless hardware -> software -> hardware loop.
             val reason = "不支持的像素格式：${input.format}，按原帧率播放"
-            fail(reason)
+            failed = reason
             return original(reason)
         }
-        return FrameGenPlan()
+        val notify = preferred != "no" && active == "no" && !notified
+        if (notify) notified = true
+        return FrameGenPlan(notifyFallback = notify)
     }
 }

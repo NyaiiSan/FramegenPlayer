@@ -161,7 +161,7 @@ class PreferenceActivity : AppCompatActivity(),
                     pref.isEnabled = !model.gpuOnly && !model.npuOnly
                     if (!pref.isEnabled) {
                         val hardware = if (model.gpuOnly) "GPU" else "NPU"
-                        pref.summary = "当前 DLL 仅支持 $hardware · 已保留原硬件偏好"
+                        pref.summary = "本机仅 $hardware 通过导入检查 · 已保留原硬件偏好"
                         continue
                     }
                 }

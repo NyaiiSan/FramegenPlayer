@@ -97,7 +97,7 @@
     <string name="pref_default_subtitle_language_summary" translatable="false">%s</string>
 
     <string name="pref_hardware_decoding_title">Hardware decoding</string>
-    <string name="pref_hardware_decoding_summary">Attempt hardware decoding before falling back to software. This is generally more efficient.</string>
+    <string name="pref_hardware_decoding_summary">Prefer hardware decoding with frame readback for interpolation. If incompatible, switch to software decoding and show a notification.</string>
 
     <string name="pref_frame_generation_hardware_title">ANVIL frame generation hardware</string>
 

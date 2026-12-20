@@ -54,7 +54,10 @@ const char* variantName(Variant v);
 
 DllStatus loadModules(const std::string& dllPath, ModuleSet& set, bool fp16);
 // Import flags. A candidate fourth-generation set is never dispatched as LSFG 3.
-enum DllFeatures { Gpu = 1, NpuCandidate = 2, FourthGenerationCandidate = 4, Translated = 8 };
+enum DllFeatures {
+    Gpu = 1, NpuCandidate = 2, FourthGenerationCandidate = 4, Translated = 8,
+    GpuInitFailed = 16, NpuInitFailed = 32,
+};
 unsigned inspectDll(const std::string& path);
 void clearTranslationCache();
 }

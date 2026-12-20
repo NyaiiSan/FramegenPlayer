@@ -12,7 +12,7 @@ class LsfgImportTest {
 
     @Test fun rejectsUnknownOrFourthOnlyWithoutReplacingWorkingFile() {
         val dst = folder.newFile("Lossless.dll").apply { writeText("old") }
-        for (flags in listOf(0, 4)) {
+        for (flags in listOf(0, 4, 16, 32, 16 or 32 or 4 or 8)) {
             val result = FrameGen.stageDll(dst, image.inputStream()) { flags }
             assertFalse(result.usable)
             assertEquals("old", dst.readText())
@@ -22,6 +22,18 @@ class LsfgImportTest {
         }.isFailure)
         assertEquals("old", dst.readText())
         assertEquals(1, folder.root.listFiles()!!.size)
+    }
+
+    @Test fun reportDeviceFailuresSeparatelyFromMissingModelResources() {
+        val gpuOnly = LsfgModel(1 or 32)
+        assertTrue(gpuOnly.gpuOnly)
+        assertTrue(gpuOnly.message().contains("NPU · 本机初始化失败"))
+        assertTrue(gpuOnly.message().contains("GPU · 初始化通过"))
+        val npuOnly = LsfgModel(2 or 16)
+        assertTrue(npuOnly.npuOnly)
+        assertTrue(npuOnly.message().contains("GPU · 本机初始化失败"))
+        assertTrue(LsfgModel(4).message().contains("未找到兼容模型"))
+        assertTrue(LsfgModel(4).message().contains("LSFG 4"))
     }
 
     @Test fun mixedGenerationFileUsesCompatibleGpuChainAndKeepsPreferenceIndependent() {

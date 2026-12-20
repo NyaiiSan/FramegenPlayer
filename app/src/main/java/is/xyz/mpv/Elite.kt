@@ -22,6 +22,21 @@ internal object Elite {
         runCatching { context.assets.list("anvil")?.contains(soc.model) == true }.getOrDefault(false)
     }
 
+    // Keep the DSP path identical at import and playback. FastRPC sets it once per process.
+    @Synchronized fun prepareLsfg(context: Context): File? = runCatching {
+        val soc = requireNotNull(available(context))
+        val dir = File(context.filesDir, "anvil/${soc.htp}")
+        check(dir.isDirectory || dir.mkdirs())
+        val tmp = File(dir, "lsfg.tmp")
+        context.assets.open("lsfg/libthorflow_skel.so").use { stream ->
+            tmp.outputStream().use { stream.copyTo(it) }
+        }
+        check(tmp.length() > 0 && tmp.renameTo(File(dir, "libthorflow_skel.so")))
+        val params = FrameGen.params(context)
+        check(params.isDirectory || params.mkdirs())
+        dir
+    }.getOrNull()
+
     fun install(context: Context): Boolean {
         val soc = available(context) ?: return false
         Os.setenv("FRAMEGEN_LSFG_DLL", FrameGen.dll(context).absolutePath, true)
@@ -38,18 +53,8 @@ internal object Elite {
             }
             Os.setenv("QNN_DIR", dir.absolutePath, true)
             Os.setenv("FRAMEGEN_HTP", arch, true)
-            if (FrameGen.dll(context).isFile) {
-                runCatching {
-                    val skel = File(dir, "libthorflow_skel.so")
-                    val tmp = File(dir, "lsfg.tmp")
-                    context.assets.open("lsfg/libthorflow_skel.so").use { stream ->
-                        tmp.outputStream().use { stream.copyTo(it) }
-                    }
-                    check(tmp.renameTo(skel))
-                    val params = FrameGen.params(context)
-                    check(params.isDirectory || params.mkdirs())
-                    Os.setenv("FRAMEGEN_LSFG_PARAMS", params.absolutePath, true)
-                }
+            if (FrameGen.dll(context).isFile && prepareLsfg(context) != null) {
+                Os.setenv("FRAMEGEN_LSFG_PARAMS", FrameGen.params(context).absolutePath, true)
             }
             true
         }.getOrDefault(false)

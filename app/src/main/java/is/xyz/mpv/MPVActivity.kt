@@ -764,6 +764,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             val drops = MPVLib.getPropertyInt("frame-drop-count") ?: 0
             val target = player.targetFps.roundToInt()
             val info = listOfNotNull(
+                decoderLabel(),
                 if (activeMult > 1) "${engineLabel()} ×$activeMult" else "原帧率",
                 if (target > 0) "目标 $target fps" else null,
             ).joinToString("   ")
@@ -1348,19 +1349,16 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val restore = pauseForDialog()
 
         val items = listOf(
-            "软件解码（推荐用于补帧）" to "no",
-            "硬件解码（使用设备解码器）" to "mediacodec",
-            "兼容解码（硬件解码异常时试用）" to "mediacodec-copy"
+            "硬件解码优先（补帧时自动回读）" to "mediacodec",
+            "硬解回读（关闭补帧时也回读）" to FrameGenDecoder.COPY,
+            "软件解码" to "no"
         )
-        val hwdecActive = player.hwdecActive
-        val selectedIndex = items.indexOfFirst { it.second == hwdecActive }
+        val selectedIndex = items.indexOfFirst { it.second == vfiDecoder.preferred }
         with (playerDialog()) {
             setTitle("选择视频解码方式")
             setSingleChoiceItems(items.map { it.first }.toTypedArray(), selectedIndex ) { dialog, idx ->
                 val decoder = items[idx].second
-                vfiDecoder.choose(decoder, FrameGen.multiplier(this@MPVActivity) > 1)
-                if (decoder != "no") setVfi(1, null)
-                MPVLib.setPropertyString("hwdec", decoder)
+                vfiDecoder.choose(decoder)
                 updateVfi()
                 dialog.dismiss()
             }
@@ -1401,7 +1399,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 if (isDestroyed || isFinishing || activeMult == 1) return@post
                 when {
                     text.contains("FrameGen: input conversion failed") -> {
-                        vfiDecoder.fail("像素格式转换失败，已恢复原始画面")
+                        vfiDecoder.conversionFailed(player.hwdecActive)
                         updateVfi()
                     }
                     activeLsfg && text.contains(if (activeGpu) "LSFG Vulkan: unavailable" else "LSFG Tier 2: unavailable") -> {
@@ -1438,7 +1436,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         val backend = FrameGenRouting.select(
             FrameGen.hardware(this), lsfgHardware,
-            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.dll(this).isFile, lsfgFailed,
+            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.model(this).usable, lsfgFailed,
         )
         val lsfg = backend.lsfg
         val requestedGpu = backend.gpu
@@ -1459,8 +1457,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             MPVLib.getPropertyString("video-params/gamma"),
             MPVLib.getPropertyString("video-params/colormatrix"),
             MPVLib.getPropertyBoolean("video-frame-info/interlaced") == true)
-        val option = MPVLib.getPropertyString("hwdec") ?: player.hwdecActive
-        val plan = vfiDecoder.plan(input, requested > 1, lsfg, option, player.hwdecActive != "no", engineError)
+        val option = MPVLib.getPropertyString("hwdec") ?: return
+        val plan = vfiDecoder.plan(input, requested > 1, lsfg, option, player.hwdecActive, engineError)
         vfiReason = plan.reason
         val mult = if (plan.reason.isEmpty()) requested else 1
         inputInfo = when {
@@ -1471,6 +1469,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         setVfi(mult, backend.takeIf { mult > 1 })
         player.targetFps = FrameGenRouting.requestedHz(fps, mult)
         plan.switchTo?.let { MPVLib.setPropertyString("hwdec", it) }
+        if (plan.notifyFallback) showToast("硬解回读不兼容，已自动切换到软件解码")
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
@@ -1496,7 +1495,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                     vfiReason.startsWith("隔行") -> "隔行视频"
                     vfiReason.contains("格式") -> "格式受限"
                     vfiReason.startsWith("正在") || vfiReason.startsWith("等待") -> "补帧准备"
-                    vfiReason.startsWith("已选择") -> "硬解原帧"
                     else -> "补帧异常"
                 }
                 activeMult == 1 -> "补帧 关"
@@ -1541,7 +1539,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         header.details.isVisible = header.details.text.isNotEmpty()
         builder.setCustomTitle(header.root)
             .setSingleChoiceItems(choices.toTypedArray(), FrameGen.multiplier(this) - 1) { d, index ->
-                vfiDecoder.retry()
+                // Changing only the multiplier must not retry a failed decoder or repeat its toast.
+                if (index == 0 || FrameGen.multiplier(this) == 1) vfiDecoder.retry()
                 anvilFailed = false
                 lsfgFailed = false
                 getDefaultSharedPreferences(this).edit().putInt(FrameGen.MULT, index + 1).apply()
@@ -1892,12 +1891,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
+    private fun decoderLabel() = when (player.hwdecActive) {
+        null -> "准备解码"
+        "no" -> "软件解码"
+        FrameGenDecoder.COPY -> "硬解回读"
+        else -> "硬件解码"
+    }
+
     private fun updateDecoderButton() {
-        val label = when (player.hwdecActive) {
-            "no" -> "软件解码"
-            "mediacodec-copy" -> "兼容解码"
-            else -> "硬件解码"
-        }
+        val label = decoderLabel()
         binding.cycleDecoderBtn.text = label
         binding.cycleDecoderBtn.contentDescription = "当前为$label，点击选择解码方式"
     }
@@ -2053,7 +2055,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         when (property) {
             "track-list" -> player.loadTracks()
             "current-tracks/audio/selected", "current-tracks/video/image" -> updateAudioUI()
-            "hwdec-current" -> updateDecoderButton()
+            "hwdec-current" -> {
+                updateDecoderButton()
+                if (!pendingFileReset) updateVfi()
+            }
         }
         if (metaUpdated)
             updateMetadataDisplay()

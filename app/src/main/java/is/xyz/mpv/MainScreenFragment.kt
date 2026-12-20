@@ -65,15 +65,37 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     }
 
     private val dllPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val app = requireContext().applicationContext
-            worker.execute {
-                val model = runCatching { FrameGen.importDll(app, uri) }.getOrNull()
-                main.post {
-                    if (view != null) {
-                        refreshEngine()
-                        toast(model?.message() ?: "导入失败，请选择 64 MiB 以内的 Lossless.dll")
-                    }
+        if (uri != null) checkModel(uri)
+    }
+
+    private var checkingModel = false
+
+    private fun checkModel(uri: Uri? = null, recheck: Boolean = false) {
+        if (checkingModel) return
+        val app = requireContext().applicationContext
+        checkingModel = true
+        refreshEngine()
+        worker.execute {
+            val model = runCatching {
+                if (uri != null) FrameGen.importDll(app, uri) else FrameGen.checkInstalled(app, recheck)
+            }.getOrNull()
+            main.post {
+                checkingModel = false
+                if (view == null) return@post
+                refreshEngine()
+                if (uri == null && !recheck && model?.usable == true) return@post
+                val title = when {
+                    recheck && model?.usable == true -> "LSFG 3 检查通过"
+                    model?.usable == true -> "LSFG 3 导入成功"
+                    uri == null -> "已有的 LSFG 模型未通过检查"
+                    else -> "无法导入 Lossless.dll"
+                }
+                val message = model?.message() ?: "无法完成检查，请重新选择 64 MiB 以内的 Lossless.dll。"
+                if (dialog?.isShowing == true || !isResumed) {
+                    toast("$title\n$message")
+                } else {
+                    dialog = MaterialAlertDialogBuilder(requireContext()).setTitle(title)
+                        .setMessage(message).setPositiveButton("知道了", null).show()
                 }
             }
         }
@@ -101,12 +123,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         }
         refreshEngine()
         refreshFavorites()
-        val app = requireContext().applicationContext
-        worker.execute {
-            if (runCatching { FrameGen.checkOlderImport(app) }.getOrDefault(false)) {
-                main.post { if (this@MainScreenFragment.view === view) refreshEngine() }
-            }
-        }
+        if (FrameGen.needsCheck(requireContext())) checkModel()
     }
 
     override fun onResume() {
@@ -124,7 +141,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         val lsfgHardware = FrameGen.lsfgHardware(ctx)
         val backend = FrameGenRouting.select(
             anvilHardware, lsfgHardware,
-            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.dll(ctx).isFile,
+            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.model(ctx).usable,
         )
         val canPlay = arch != null
         val mode = when (backend) {
@@ -139,7 +156,12 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             else -> "此安装包未适配本机，请检查骁龙型号和构建选项"
         }
         listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = canPlay }
-        screen.engine.isEnabled = arch != null
+        screen.engine.isEnabled = arch != null && !checkingModel
+        if (checkingModel) {
+            screen.engine.text = "正在检查 LSFG…"
+            screen.hint.text = "正在本机验证模型并初始化 NPU 和 GPU，首次检查可能需要一分钟。"
+            return
+        }
         screen.engine.text = when (backend) {
             FrameGenBackend.LSFG_NPU -> "LSFG NPU  ▾"
             FrameGenBackend.LSFG_GPU -> "LSFG GPU  ▾"
@@ -161,7 +183,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     private fun selectEngine() {
         val ctx = requireContext()
         val backend = if (FrameGen.hardware(ctx) == FrameGenHardware.GPU) "GPU" else "NPU"
-        val lsfgBackend = when (FrameGen.lsfgHardware(ctx)) {
+        val usable = FrameGen.model(ctx).usable
+        val lsfgBackend = if (!usable) "重新检查已有的 Lossless.dll" else when (FrameGen.lsfgHardware(ctx)) {
             FrameGenHardware.GPU -> "LSFG · GPU / Vulkan"
             FrameGenHardware.NPU -> "LSFG · NPU / Hexagon Tier 2"
         }
@@ -176,6 +199,10 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     refreshEngine()
                 }
                 i == 1 && installed -> {
+                    if (!usable) {
+                        checkModel(recheck = true)
+                        return@setItems
+                    }
                     prefs.edit().putBoolean(FrameGen.LSFG, true).apply()
                     refreshEngine()
                 }
@@ -195,7 +222,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                         }.show()
                 }
                 else -> dialog = MaterialAlertDialogBuilder(ctx).setTitle("导入 LSFG 模型")
-                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。播放器会在本机分别检查 LSFG 3 的 NPU 和 GPU 资源。两者都可用时，按设置中的硬件偏好播放。暂不支持 LSFG 4 补帧。")
+                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。播放器会在本机检查 LSFG 3 模型，试着初始化 NPU 和 GPU。至少一项通过后才会替换原文件。暂不支持 LSFG 4 补帧。")
                     .setNegativeButton("取消", null).setPositiveButton("选择文件") { _, _ ->
                         dllPicker.launch(arrayOf("*/*"))
                     }.show()

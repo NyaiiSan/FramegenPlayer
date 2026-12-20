@@ -72,7 +72,7 @@
     <string name="pref_default_subtitle_language_message">选择播放带有多个字幕的视频时默认选择的字幕语言。\n容器通常使用两或三个字母的语言代码。多个值可以用逗号分隔。</string>
 
     <string name="pref_hardware_decoding_title">硬件解码</string>
-    <string name="pref_hardware_decoding_summary">选择此项将在回退到软件解码之前尝试硬件解码</string>
+    <string name="pref_hardware_decoding_summary">补帧时优先使用硬解回读。不兼容时自动切换到软件解码并提示。</string>
 
     <string name="pref_frame_generation_hardware_title">ANVIL 补帧硬件</string>
 
