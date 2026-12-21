@@ -5,19 +5,24 @@ import org.junit.Test
 
 class FrameGenHardwareTest {
     @Test fun homeFollowsEachEngineAndMultiplierWithoutChangingOtherChoices() {
-        val saved = mutableMapOf<String, FrameGenHardware>()
+        val saved = mutableMapOf<String, String>()
         fun read(lsfg: Boolean, mult: Int) = HomeHardware.resolve(mult, lsfg, LsfgModel(3), true) {
-            saved[FrameGen.hardwareKey(lsfg, mult)] ?: FrameGenHardware.NPU
+            FrameGenHardware.from(saved[FrameGen.hardwareKey(lsfg, mult)], mult)
         }
-        saved[requireNotNull(read(false, 3).key)] = FrameGenHardware.GPU
-        saved[requireNotNull(read(true, 2).key)] = FrameGenHardware.GPU
+        for (lsfg in listOf(false, true)) {
+            assertEquals(FrameGenHardware.NPU, read(lsfg, 2).selected)
+            assertEquals(FrameGenHardware.GPU, read(lsfg, 3).selected)
+            assertEquals(FrameGenHardware.GPU, read(lsfg, 4).selected)
+        }
+        saved[requireNotNull(read(false, 3).key)] = "npu"
+        saved[requireNotNull(read(true, 2).key)] = "gpu"
         assertEquals(FrameGenHardware.NPU, read(false, 2).selected)
-        assertEquals(FrameGenHardware.GPU, read(false, 3).selected)
-        assertEquals(FrameGenHardware.NPU, read(false, 4).selected)
-        assertEquals(FrameGenHardware.NPU, read(true, 3).selected)
+        assertEquals(FrameGenHardware.NPU, read(false, 3).selected)
+        assertEquals(FrameGenHardware.GPU, read(false, 4).selected)
+        assertEquals(FrameGenHardware.GPU, read(true, 3).selected)
         assertEquals(FrameGenHardware.GPU, read(true, 2).selected)
         assertEquals(HomeHardware(null, null), read(false, 1))
-        assertEquals(FrameGenHardware.GPU, read(false, 3).selected)
+        assertEquals(FrameGenHardware.NPU, read(false, 3).selected)
     }
 
     @Test fun unavailableHardwareNeverProvidesAWritableKey() {
@@ -68,16 +73,17 @@ class FrameGenHardwareTest {
         }.distinct().size)
     }
 
-    @Test fun defaultsToNpuAndParsesPersistedGpuChoice() {
-        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from(null))
-        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from(""))
-        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("npu"))
-        assertEquals(FrameGenHardware.GPU, FrameGenHardware.from("gpu"))
+    @Test fun savedHardwareOverridesFactoryDefaultsAtEveryMultiplier() {
+        for (mult in 2..4) {
+            assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("npu", mult))
+            assertEquals(FrameGenHardware.GPU, FrameGenHardware.from("gpu", mult))
+        }
     }
 
     @Test fun unknownPersistedValuesFailSafeToNpu() {
-        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("GPU"))
-        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("vulkan"))
+        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("", 2))
+        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("GPU", 3))
+        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from("vulkan", 4))
     }
 
     @Test fun anvilAndLsfgHardwareUseIndependentPreferenceKeys() {

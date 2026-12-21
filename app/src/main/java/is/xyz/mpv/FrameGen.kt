@@ -58,7 +58,7 @@ internal object FrameGen {
     fun preference(ctx: Context, lsfg: Boolean, mult: Int): FrameGenHardware {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         val old = prefs.getString(if (lsfg) LSFG_HARDWARE else HARDWARE, null)
-        return FrameGenHardware.from(prefs.getString(hardwareKey(lsfg, mult), old))
+        return FrameGenHardware.from(prefs.getString(hardwareKey(lsfg, mult), old), mult)
     }
 
     fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)

@@ -6,8 +6,10 @@ internal enum class FrameGenHardware(val value: String) {
     GPU("gpu");
 
     companion object {
-        fun from(value: String?): FrameGenHardware =
-            entries.firstOrNull { it.value == value } ?: NPU
+        fun from(value: String?, mult: Int): FrameGenHardware {
+            if (value == null && mult in 3..4) return GPU
+            return entries.firstOrNull { it.value == value } ?: NPU
+        }
     }
 }
 
