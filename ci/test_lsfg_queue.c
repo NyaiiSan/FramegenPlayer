@@ -6,10 +6,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <time.h>
 
 enum { MP_FRAME_VIDEO = 1, MP_FRAME_EOF };
-struct mp_image { int id; };
+struct mp_image {
+    int id, pts, w, h, stride[3];
+    uint8_t *planes[3];
+};
 struct mp_frame { int type; struct mp_image *data; };
 #define MAKE_FRAME(t, data) ((struct mp_frame){t, data})
 struct mp_pin { bool requested; struct mp_frame frame; };
@@ -20,7 +24,7 @@ static struct mp_image *image(int id)
 {
     struct mp_image *p = malloc(sizeof(*p));
     assert(p);
-    p->id = id;
+    *p = (struct mp_image){.id = id};
     atomic_fetch_add(&live, 1);
     return p;
 }
@@ -56,6 +60,54 @@ static void mp_pin_in_write(struct mp_pin *p, struct mp_frame frame)
 
 #include "../anvil/filter/lsfg_queue.h"
 
+static struct mp_image *mp_image_new_ref(struct mp_image *src)
+{
+    struct mp_image *p = image(src->id);
+    *p = *src;
+    return p;
+}
+
+static void mp_image_copy_attributes(struct mp_image *dst, struct mp_image *src)
+{
+    dst->pts = src->pts;
+}
+
+#include "../anvil/filter/lsfg_hold.h"
+
+static void test_hold(int mult)
+{
+    uint8_t a[3][8 * 8] = {0}, b[3][12 * 8] = {0};
+    struct mp_image prev = {.w=8, .h=8, .stride={8, 8, 8}, .planes={a[0], a[1], a[2]}};
+    struct mp_image cur = {.w=8, .h=8, .stride={12, 12, 12}, .planes={b[0], b[1], b[2]}};
+    struct lsfg_hold h = {0};
+    struct mp_image *out[3] = {0};
+    int count = mult - 1;
+    for (int plane = 0; plane < 3; ++plane) {
+        b[plane][11] = 123; // padding is not a pixel
+        for (int frame = 1; frame <= 24; ++frame) {
+            cur.pts = frame;
+            bool reused = lsfg_hold_get(&h, &prev, &cur, count, out);
+            assert(reused == (frame >= 3));
+            if (!reused) {
+                for (int i = 0; i < count; ++i) out[i] = image(10 * frame + i);
+                lsfg_hold_save(&h, count, out);
+            }
+            for (int i = 0; i < count; ++i) {
+                if (reused) assert(out[i]->id == 20 + i && out[i]->pts == frame);
+                mp_image_unrefp(&out[i]);
+            }
+        }
+        // Even one changed sample at the far edge (including U/V) must miss.
+        int edge = plane ? 3 : 7;
+        int last = edge * cur.stride[plane] + edge;
+        b[plane][last]++;
+        assert(!lsfg_hold_get(&h, &prev, &cur, count, out));
+        assert(!h.count && !h.equal_pairs && !atomic_load(&live));
+        b[plane][last]--;
+    }
+    lsfg_hold_clear(&h);
+}
+
 static void generate(struct mp_filter *f, struct lsfg_batch *b)
 {
     if (b->original.type != MP_FRAME_VIDEO) return;
@@ -75,6 +127,7 @@ static void wait_for_work(int target)
 int main(void)
 {
     for (int mult = 2; mult <= 4; mult++) {
+        test_hold(mult);
         struct mp_pin in = {0}, out = {0};
         struct mp_filter f = {{&in, &out}, mult};
         struct lsfg_queue q = {0};
@@ -128,5 +181,5 @@ int main(void)
         }
         lsfg_queue_reset(&q, true);
     }
-    puts("LSFG queue: bounded lookahead, timestamp order, EOF and seek passed");
+    puts("LSFG: exact holds, bounded lookahead, timestamp order, EOF and seek passed");
 }

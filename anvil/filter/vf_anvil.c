@@ -3180,7 +3180,11 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     bool pair = valid_pair(p->prev, cur);
     if (!pair) lsfg_discontinuity(v);
     int flow = lsfg_flow_width(cur->w, p->flow);
-    int n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow)
+    bool reused = pair && lsfg_hold_get(&v->hold, p->prev, cur, p->mult - 1, b->out);
+    double prepared = lsfg_now_ms();
+    int n = p->mult - 1;
+    if (!reused)
+        n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow)
                    : lsfg_generate(v, cur, p->mult, b->out, flow);
     if (n < 0 || !pair) {
         for (int i = 0; i < 3; ++i) mp_image_unrefp(&b->out[i]);
@@ -3191,6 +3195,7 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
                     p->gpu ? "Vulkan" : "Tier 2");
         }
     } else if (n > 0) {
+        if (!reused) lsfg_hold_save(&v->hold, n, b->out);
         b->count = n;
         for (int i = 0; i < n; i++) {
             b->out[i]->pts = fg_time(p->prev->pts, cur->pts, i + 1, p->mult);
@@ -3199,16 +3204,28 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
         }
         b->input_number = p->frame_count;
         double elapsed = lsfg_now_ms() - start;
+        v->input_ms += prepared - start;
+        if (reused) {
+            v->hits++;
+        } else {
+            v->input_ms += v->last_input_ms;
+            v->output_ms += v->last_output_ms;
+            v->wait_ms += v->last_rpc_ms;
+            v->dsp_ms += v->last_dsp_ms;
+            v->overlaps += v->last_overlaps;
+        }
         v->sum_ms += elapsed;
         v->peak_ms = fmax(v->peak_ms, elapsed);
         if (++v->samples == 24) {
-            MP_INFO(f, "FrameGen: LSFG x%d timing %.1f %.1f\n", p->mult,
-                    v->sum_ms / v->samples, v->peak_ms);
-            MP_INFO(f, "LSFG[%s]: flow=%d total=%.1fms input=%.1f wait=%.1f dsp=%.1f output=%.1f overlapped=%d\n",
-                    p->gpu ? "Vulkan" : "Hexagon", flow, elapsed, v->last_input_ms,
-                    v->last_rpc_ms, v->last_dsp_ms, v->last_output_ms, v->last_overlaps);
-            v->sum_ms = v->peak_ms = 0;
-            v->samples = 0;
+            double scale = 1.0 / v->samples;
+            MP_INFO(f, "FrameGen: LSFG x%d timing %.1f %.1f %.1f %.1f %.1f %d\n", p->mult,
+                    v->sum_ms * scale, v->peak_ms, v->input_ms * scale,
+                    v->wait_ms * scale, v->output_ms * scale, v->hits);
+            MP_INFO(f, "LSFG[%s]: flow=%d total=%.1fms input=%.1f wait=%.1f dsp=%.1f output=%.1f overlapped=%d reused=%d/%d\n",
+                    p->gpu ? "Vulkan" : "Hexagon", flow, v->sum_ms * scale,
+                    v->input_ms * scale, v->wait_ms * scale, v->dsp_ms * scale,
+                    v->output_ms * scale, v->overlaps, v->hits, v->samples);
+            lsfg_reset_timings(v);
         }
     }
     mp_image_unrefp(&p->prev);
@@ -3373,8 +3390,7 @@ static void f_reset(struct mp_filter *f)
 {
     struct priv *p = f->priv;
     lsfg_queue_reset(&p->queue, false);
-    p->service.sum_ms = p->service.peak_ms = 0;
-    p->service.samples = 0;
+    lsfg_reset_timings(&p->service);
     // Drain any in-flight HTP work before resetting
     for (int s = 0; s < 2; s++) {
         if (p->pend[s].active) {

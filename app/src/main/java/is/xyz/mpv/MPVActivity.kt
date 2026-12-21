@@ -1468,8 +1468,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 when {
                     activeLsfg && text.contains("FrameGen: LSFG x$activeMult timing ") -> {
                         val timings = text.substringAfter(" timing ").trim().split(' ')
-                        if (timings.size == 2)
-                            lsfgTiming = "每组补帧 平均 ${timings[0]} ms   峰值 ${timings[1]} ms"
+                        if (timings.size >= 2) lsfgTiming = buildString {
+                            append("每组补帧 平均 ${timings[0]} ms   峰值 ${timings[1]} ms")
+                            if (timings.size == 6) {
+                                append("\n输入 ${timings[2]}   等待 ${timings[3]}   输出 ${timings[4]} ms")
+                                if (timings[5] != "0") append("   复用 ${timings[5]}/24")
+                            }
+                        }
                     }
                     text.contains("FrameGen: input conversion failed") -> {
                         vfiDecoder.conversionFailed(player.hwdecActive)

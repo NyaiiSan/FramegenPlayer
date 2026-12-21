@@ -203,6 +203,11 @@ LsfgImage LsfgImage::CreateLinearHost(const Device& device_, VkExtent2D extent_,
     image_ci.samples = VK_SAMPLE_COUNT_1_BIT;
     image_ci.tiling = VK_IMAGE_TILING_LINEAR;
     image_ci.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+    VkImageFormatProperties props{};
+    if (vkGetPhysicalDeviceImageFormatProperties(device_.PhysicalHandle(), out.format,
+            image_ci.imageType, image_ci.tiling, image_ci.usage, 0, &props) != VK_SUCCESS ||
+        out.extent.width > props.maxExtent.width || out.extent.height > props.maxExtent.height)
+        return out;
     image_ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     image_ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (vkCreateImage(out.device, &image_ci, nullptr, &out.image) != VK_SUCCESS) {
@@ -239,8 +244,10 @@ LsfgImage LsfgImage::CreateLinearHost(const Device& device_, VkExtent2D extent_,
     sub.arrayLayer = 0;
     VkSubresourceLayout sub_layout{};
     vkGetImageSubresourceLayout(out.device, out.image, &sub, &sub_layout);
-    if (sub_layout.rowPitch < out.extent.width ||
-        sub_layout.offset + sub_layout.rowPitch * (out.extent.height - 1) + out.extent.width >
+    // The mip chain uses R8, video output uses RGBA8.
+    const VkDeviceSize row = out.extent.width * (format_ == LSFG_DEFAULT_FORMAT ? 4ull : 1ull);
+    if (sub_layout.rowPitch < row || sub_layout.rowPitch > INT32_MAX / out.extent.height ||
+        sub_layout.offset + sub_layout.rowPitch * (out.extent.height - 1) + row >
             requirements.size) {
         out.Release();
         return out;

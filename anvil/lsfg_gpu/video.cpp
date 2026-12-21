@@ -4,6 +4,7 @@
 #include "lsfg_chain.hpp"
 #include "lsfg_shaders.hpp"
 #include <memory>
+#include <numeric>
 
 struct Plane {
     VkBuffer buffer{};
@@ -16,7 +17,12 @@ struct lsfg_gpu {
     VkDevice device{};
     VkQueue queue{};
     VkCommandPool pool{};
-    VkCommandBuffer cmd{};
+    // The source images rotate in pairs and the feature history in triples.
+    // Only after the first full generation are all scratch layouts initialized.
+    static constexpr size_t period = std::lcm(std::tuple_size_v<lsfg::LsfgImagePair>,
+                                              lsfg::LSFG_HISTORY_SLOTS);
+    std::array<VkCommandBuffer, period + 1> commands{};
+    std::array<bool, period> recorded{};
     VkFence fence{};
     VkExtent2D extent{};
     lsfg::Device owner;
@@ -24,6 +30,7 @@ struct lsfg_gpu {
     std::array<lsfg::LsfgImage, 3> targets;
     std::array<Plane, 4> planes{};
     unsigned generations{};
+    bool direct{};
 
     ~lsfg_gpu() {
         if (device) {
@@ -63,6 +70,20 @@ struct lsfg_gpu {
         void *ptr{};
         if (vkMapMemory(device, p.memory, 0, VK_WHOLE_SIZE, 0, &ptr)) return false;
         p.data = static_cast<uint8_t *>(ptr);
+        return true;
+    }
+
+    bool mapTargets() {
+        // Only coherent, cached storage images qualify. A driver may pad
+        // rows. Require one common pitch for the multi-frame converter.
+        for (unsigned i = 0; i < generations; ++i) {
+            targets[i] = lsfg::LsfgImage::CreateLinearHost(owner, extent, lsfg::LSFG_DEFAULT_FORMAT);
+            if (!targets[i].IsLinearHost() ||
+                targets[i].LinearRowPitch() != targets[0].LinearRowPitch()) {
+                targets = {};
+                return false;
+            }
+        }
         return true;
     }
 
@@ -136,13 +157,14 @@ struct lsfg_gpu {
         owner = lsfg::Device(device, pd);
         VkCommandPoolCreateInfo pi{};
         pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pi.queueFamilyIndex = family;
         if (vkCreateCommandPool(device, &pi, nullptr, &pool)) return false;
         VkCommandBufferAllocateInfo ai{};
         ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         ai.commandPool = pool;
-        ai.commandBufferCount = 1;
-        if (vkAllocateCommandBuffers(device, &ai, &cmd)) return false;
+        ai.commandBufferCount = static_cast<uint32_t>(commands.size());
+        if (vkAllocateCommandBuffers(device, &ai, commands.data())) return false;
         VkFenceCreateInfo fi{};
         fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         if (vkCreateFence(device, &fi, nullptr, &fence)) return false;
@@ -154,20 +176,21 @@ struct lsfg_gpu {
         chain = std::make_unique<lsfg::LsfgChain>(owner, shaders, extent, lsfg::LSFG_DEFAULT_FORMAT,
                                                   float(flow_width) / extent.width, flow);
         if (!chain->Valid() || !allocate(planes[0], true)) return false;
+        direct = mapTargets();
         for (unsigned i = 0; i < generations; ++i) {
-            targets[i] = lsfg::LsfgImage(owner, extent);
-            if (!targets[i].Valid() || !allocate(planes[i + 1], false)) return false;
+            if (!direct) {
+                targets[i] = lsfg::LsfgImage(owner, extent);
+                if (!targets[i].Valid() || !allocate(planes[i + 1], false)) return false;
+            }
             chain->SetTarget(owner, generations, i, i, targets[i].View());
         }
         return true;
     }
 
-    int run(unsigned history) {
-        if (vkResetCommandPool(device, pool, 0) || vkResetFences(device, 1, &fence)) return -1;
+    bool record(VkCommandBuffer cmd, unsigned history, unsigned n) {
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        if (vkBeginCommandBuffer(cmd, &begin)) return -1;
+        if (vkBeginCommandBuffer(cmd, &begin)) return false;
         auto &input = chain->Input(history);
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -192,19 +215,35 @@ struct lsfg_gpu {
         input.SetLayout(upload.newLayout);
         // Refill temporal history after seeking or a scene cut before emitting any frames.
         chain->DispatchShared(cmd, history);
-        unsigned n = history >= 2 ? generations : 0;
         for (unsigned i = 0; i < n; ++i) {
             auto image = targets[i].Handle();
             chain->DispatchGeneration(cmd, history, n, i, i, image, extent);
-            vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_GENERAL, planes[i + 1].buffer, 1, &region);
+            if (!direct)
+                vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_GENERAL, planes[i + 1].buffer, 1, &region);
         }
         VkMemoryBarrier read{};
         read.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        read.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        read.srcAccessMask = direct ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
         read.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        auto producer = direct ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
+        vkCmdPipelineBarrier(cmd, producer, VK_PIPELINE_STAGE_HOST_BIT,
                              0, 1, &read, 0, nullptr, 0, nullptr);
-        if (vkEndCommandBuffer(cmd)) return -1;
+        return vkEndCommandBuffer(cmd) == VK_SUCCESS;
+    }
+
+    int run(unsigned history) {
+        // The fence below completes every use before the next call. Mapped
+        // buffer contents change, but their addresses and descriptors do not.
+        // Re-record warmup into a spare buffer, including after seeks/cuts.
+        const unsigned n = history >= 2 ? generations : 0;
+        const bool warmup = history < lsfg::LSFG_HISTORY_SLOTS;
+        const size_t slot = history % period;
+        auto cmd = warmup ? commands.back() : commands[slot];
+        if (warmup || !recorded[slot]) {
+            if (!record(cmd, history, n)) return -1;
+            if (!warmup) recorded[slot] = true;
+        }
+        if (vkResetFences(device, 1, &fence)) return -1;
         VkSubmitInfo submit{};
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1;
@@ -228,7 +267,13 @@ lsfg_gpu *lsfg_gpu_open(const char *dll, int w, int h, int mult, int flow_width)
 }
 
 void lsfg_gpu_close(lsfg_gpu *gpu) { delete gpu; }
-uint8_t *lsfg_gpu_pixels(lsfg_gpu *gpu, int slot) { return gpu->planes[slot].data; }
+uint8_t *lsfg_gpu_pixels(lsfg_gpu *gpu, int slot) {
+    if (slot && gpu->direct) return const_cast<uint8_t *>(gpu->targets[slot-1].LinearHostData());
+    return gpu->planes[slot].data;
+}
+int lsfg_gpu_output_pitch(lsfg_gpu *gpu) {
+    return gpu->direct ? gpu->targets[0].LinearRowPitch() : gpu->extent.width * 4;
+}
 int lsfg_gpu_run(lsfg_gpu *gpu, unsigned history) {
     try {
         return gpu->run(history);

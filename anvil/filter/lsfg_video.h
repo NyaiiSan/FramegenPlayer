@@ -6,7 +6,8 @@
 #include <time.h>
 #include <libswscale/swscale.h>
 #include "lsfg_pipeline.h"
-#include "lsfg_color.h"
+#include "lsfg_convert.h"
+#include "lsfg_hold.h"
 #include "lsfg_gpu.h"
 #include "lsfg/lsfg_npu_local.h"
 
@@ -14,21 +15,28 @@ struct lsfg_video {
     struct lsfg_gpu *gpu;
     lsfg_npu *client;
     const lsfg_npu_rpc *rpc;
-    struct SwsContext *to_rgb, *to_yuv;
+    struct lsfg_converter converter;
+    struct lsfg_hold hold;
     struct mp_image_pool *outputs;
     int width, height, stride, flow_width;
     uint8_t *pixels[LSFG_SLOTS]; // two inputs alternating, two overlapped outputs
     int fd[LSFG_SLOTS], slot[LSFG_SLOTS];
     uint32_t seq, history;
     double opened;
-    // Latest timings, milliseconds. output includes all generated-frame
-    // conversions; rpc is host time blocked in send/recv; dsp is reported by
-    // the service for its actual gamma/delta work.
+    // Host waits exclude the output conversion overlapped with Hexagon.
+    // DSP time from the service can therefore overlap the conversion time.
     double last_input_ms, last_output_ms, last_rpc_ms, last_dsp_ms;
     int last_overlaps;
-    double sum_ms, peak_ms;
-    int samples;
+    double sum_ms, peak_ms, input_ms, output_ms, wait_ms, dsp_ms;
+    int samples, hits, overlaps;
 };
+
+static void lsfg_reset_timings(struct lsfg_video *v)
+{
+    v->sum_ms = v->peak_ms = 0;
+    v->input_ms = v->output_ms = v->wait_ms = v->dsp_ms = 0;
+    v->samples = v->hits = v->overlaps = 0;
+}
 
 static void lsfg_release(struct lsfg_video *v)
 {
@@ -37,8 +45,8 @@ static void lsfg_release(struct lsfg_video *v)
     lsfg_npu_close(v->client);
     for (int i = 0; i < LSFG_SLOTS; i++)
         if (v->pixels[i]) v->rpc->mem_free(v->pixels[i]);
-    sws_freeContext(v->to_rgb);
-    sws_freeContext(v->to_yuv);
+    lsfg_converter_close(&v->converter);
+    lsfg_hold_clear(&v->hold);
     talloc_free(v->outputs);
     *v = (struct lsfg_video){0};
 }
@@ -66,46 +74,22 @@ static bool lsfg_color_setup(struct lsfg_video *v)
 {
     int w = v->width, h = v->height;
     v->outputs = mp_image_pool_new(NULL);
-    v->to_rgb = sws_getContext(w, h, AV_PIX_FMT_YUV420P, w, h, AV_PIX_FMT_RGBA,
-                               SWS_FAST_BILINEAR, NULL, NULL, NULL);
-    v->to_yuv = sws_getContext(w, h, AV_PIX_FMT_RGBA, w, h, AV_PIX_FMT_YUV420P,
-                               SWS_FAST_BILINEAR, NULL, NULL, NULL);
-    const int *matrix = sws_getCoefficients(SWS_CS_ITU709);
-    return v->to_rgb && v->to_yuv &&
-        sws_setColorspaceDetails(v->to_rgb, matrix, 0, matrix, 1, 0, 65536, 65536) >= 0 &&
-        sws_setColorspaceDetails(v->to_yuv, matrix, 1, matrix, 0, 0, 65536, 65536) >= 0;
-}
-
-static int lsfg_read_rgba(struct lsfg_video *v, struct mp_image *img,
-                          const uint8_t *src, int pitch)
-{
-#if defined(__aarch64__) && defined(__ARM_NEON)
-    if (!(v->width % 16) && !(v->height % 2)) {
-        lsfg_rgba420(src, pitch, img->planes, img->stride, v->width, v->height);
-        return v->height;
-    }
-#endif
-    const uint8_t *rgba[4] = {src};
-    int stride[4] = {pitch};
-    return sws_scale(v->to_yuv, rgba, stride, 0, v->height, img->planes, img->stride);
+    return lsfg_converter_open(&v->converter, w, h);
 }
 
 static bool lsfg_convert(struct lsfg_video *v, int index, struct mp_image *img, bool input)
 {
     struct dma_buf_sync sync = { .flags = input ? DMA_BUF_SYNC_WRITE : DMA_BUF_SYNC_READ };
     if (ioctl(v->fd[index], DMA_BUF_IOCTL_SYNC, &sync) < 0) return false;
-    uint8_t *rgba[4] = {v->pixels[index]};
-    int stride[4] = {v->stride};
-    int rows = input
-        ? sws_scale(v->to_rgb, (const uint8_t *const *)img->planes, img->stride,
-                    0, v->height, rgba, stride)
-        : lsfg_read_rgba(v, img, rgba[0], stride[0]);
+    // Bracket the entire parallel operation with just one START/END pair.
+    bool ok = lsfg_convert_pixels(&v->converter, &img, &v->pixels[index], 1, v->stride, input);
     sync.flags |= DMA_BUF_SYNC_END;
-    return ioctl(v->fd[index], DMA_BUF_IOCTL_SYNC, &sync) == 0 && rows == v->height;
+    return ioctl(v->fd[index], DMA_BUF_IOCTL_SYNC, &sync) == 0 && ok;
 }
 
 static void lsfg_discontinuity(struct lsfg_video *v)
 {
+    lsfg_hold_clear(&v->hold);
     v->history = 0;
     v->seq++; // non-consecutive service sequence resets its previous-frame features
 }
@@ -117,7 +101,7 @@ static double lsfg_now_ms(void)
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 
-// GPU staging buffers are coherent and owned by the Vulkan adapter. They
+// GPU mappings are coherent and owned by the Vulkan adapter. They
 // never enter the FastRPC allocator or its DMA-BUF synchronization path.
 static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
                              int mult, struct mp_image **out, int flow)
@@ -131,21 +115,22 @@ static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
         v->gpu = lsfg_gpu_open(getenv("FRAMEGEN_LSFG_DLL"), img->w, img->h, mult, flow);
         if (!v->gpu || !lsfg_color_setup(v)) return -1;
     }
-    int stride[4] = {img->w * 4};
-    uint8_t *input[4] = {lsfg_gpu_pixels(v->gpu, 0)};
-    if (sws_scale(v->to_rgb, (const uint8_t *const *)img->planes, img->stride,
-                  0, img->h, input, stride) != img->h) return -1;
+    uint8_t *input = lsfg_gpu_pixels(v->gpu, 0);
+    if (!lsfg_convert_pixels(&v->converter, &img, &input, 1, img->w * 4, true)) return -1;
     double submit = lsfg_now_ms();
     int n = lsfg_gpu_run(v->gpu, v->history++);
     double complete = lsfg_now_ms();
     v->last_input_ms = submit - start;
     v->last_rpc_ms = complete - submit;
+    uint8_t *rgba[3];
     for (int i = 0; i < n; ++i) {
-        const uint8_t *rgba = lsfg_gpu_pixels(v->gpu, i + 1);
+        rgba[i] = lsfg_gpu_pixels(v->gpu, i + 1);
         out[i] = mp_image_pool_get(v->outputs, img->imgfmt, img->w, img->h);
-        if (!out[i] || lsfg_read_rgba(v, out[i], rgba, stride[0]) != img->h) return -1;
+        if (!out[i]) return -1;
         mp_image_copy_attributes(out[i], img);
     }
+    if (n > 0 && !lsfg_convert_pixels(&v->converter, out, rgba, n,
+                                      lsfg_gpu_output_pitch(v->gpu), false)) return -1;
     v->last_output_ms = lsfg_now_ms() - complete;
     return n;
 }
