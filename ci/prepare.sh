@@ -13,6 +13,10 @@ sdk="$scratch/qairt/$version"
 mkdir -p "$scratch"
 cd "$scratch"
 download() {
+    if [[ -n ${FRAMEGEN_SOURCE_CACHE:-} ]]; then
+        python3 "$GITHUB_WORKSPACE/ci/source_cache.py" file "$@"
+        return
+    fi
     curl --retry 3 --fail --location --silent --show-error --output "$2" "$1"
     if [[ -n "${3:-}" ]]; then
         echo "$3  $2" | sha256sum -c -

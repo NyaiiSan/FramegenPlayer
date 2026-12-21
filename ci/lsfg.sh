@@ -8,9 +8,7 @@ revision=984b772a1bc525eb90775a46e47ee87dd926b3db
 src="$PWD/.local/ci/lsfg"
 assets="$PWD/app/src/main/assets/lsfg"
 mkdir -p "$src" "$assets"
-git -C "$src" init -q
-git -C "$src" fetch --depth 1 https://github.com/daniel-h-0/lsfg-hexagon.git "$revision"
-git -C "$src" checkout -q --detach "$revision"
+python3 ci/source_cache.py git https://github.com/daniel-h-0/lsfg-hexagon.git "$src" "$revision"
 test "$(git -C "$src" rev-parse HEAD)" = "$revision"
 CLANG=clang++-18 LLD=ld.lld-18 bash "$src/build_dsp.sh" "$assets"
 cp "$src/LICENSE" "$src/THIRD_PARTY_NOTICES.md" "$assets/"
@@ -31,12 +29,8 @@ clang-18 -std=c11 -I"$host" ci/test_lsfg_npu.c "${objects[@]}" -lm -o "$host/tes
 # Standalone DXVK shader translator only. Never fetch any user DLL or shader data.
 deck="$PWD/.local/ci/droiddeck"
 deck_rev=ff0338b5d4eb738fe925afc6af5de2d9e447e3b9
-git init -q "$deck"
-git -C "$deck" sparse-checkout set --no-cone '/app/src/main/cpp/thirdparty/dxbc/'
-git -C "$deck" config remote.origin.url https://github.com/Droid-Deck/DroidDeck.git
-git -C "$deck" config remote.origin.promisor true
-git -C "$deck" fetch --depth 1 --filter=blob:none origin "$deck_rev"
-git -C "$deck" checkout -q --detach "$deck_rev"
+python3 ci/source_cache.py git https://github.com/Droid-Deck/DroidDeck.git "$deck" "$deck_rev" \
+    --sparse '/app/src/main/cpp/thirdparty/dxbc/'
 test "$(git -C "$deck" rev-parse HEAD)" = "$deck_rev"
 dxbc="$deck/app/src/main/cpp/thirdparty/dxbc"
 cp "$dxbc/LICENSE.md" "$assets/DXVK-LICENSE.md"

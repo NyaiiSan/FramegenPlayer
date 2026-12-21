@@ -11,6 +11,10 @@ on:
           - framegen-debian
         default: github-hosted
         required: true
+      refresh_downloads:
+        description: 自建服务器重新下载第三方源码、QAIRT 和模型文件（默认复用本机缓存）
+        type: boolean
+        default: false
       target:
         description: "elite = Snapdragon 8 Elite / Gen 5, gen6 = Gen 6 / Gen 6 Pro"
         type: choice
@@ -76,8 +80,11 @@ jobs:
         run: bash ci/build.sh
       - name: Build unsigned APK in isolated Docker work directory
         if: runner.environment == 'self-hosted'
+        env:
+          FRAMEGEN_REFRESH_DOWNLOADS: ${{ inputs.refresh_downloads }}
         run: |
           : "${FRAMEGEN_RUNNER_SDK:?Missing dedicated Runner SDK}"
+          : "${FRAMEGEN_RUNNER_ROOT:?Missing dedicated Runner root}"
           python3 ci/build_linux.py "$FRAMEGEN_GROUP" --rebuild
           dest=app/build/outputs/apk/default/release
           mkdir -p "$dest"

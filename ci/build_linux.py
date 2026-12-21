@@ -88,11 +88,36 @@ def build(work, cache, target, rebuild):
     for folder in ("home", "sdk", "gradle"):
         (cache / folder).mkdir(exist_ok=True)
 
-    def run(container, *cmd, env=(), interactive=False):
+    # The runner's cleanup hooks wipe the entire checkout, including /cache.
+    # Keep only dependency downloads outside it, never Gradle init scripts,
+    # project build caches, previously built native binaries or signing data.
+    sources = []
+    gradle = []
+    if runner_sdk:
+        root = Path(os.environ.get("FRAMEGEN_RUNNER_ROOT", ""))
+        if not root.is_absolute() or root == root.parent:
+            raise ValueError("Set FRAMEGEN_RUNNER_ROOT to the dedicated runner directory")
+        downloads = root.resolve() / "dependencies-v1"
+
+        def mount(folder):
+            path = downloads / folder
+            if path.resolve() != path or path.is_relative_to(ROOT.resolve()):
+                raise ValueError(f"Unsafe runner dependency directory: {path}")
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            (cache / folder).mkdir(parents=True, exist_ok=True)
+            return ["-v", f"{path}:/cache/{folder}"]
+
+        sources = mount("sources") + ["-e", "FRAMEGEN_SOURCE_CACHE=/cache/sources"]
+        if os.environ.get("FRAMEGEN_REFRESH_DOWNLOADS") == "true":
+            sources.extend(["-e", "FRAMEGEN_REFRESH_DOWNLOADS=true"])
+        gradle = mount("gradle/wrapper/dists") + mount("gradle/caches/modules-2")
+        print(f"Runner dependency cache: {downloads}", flush=True)
+
+    def run(container, *cmd, env=(), interactive=False, dependencies=()):
         opts = ["-it"] if interactive and sys.stdin.isatty() and sys.stdout.isatty() else []
         if runner_sdk:
             opts.extend(["--label", "dev.framegen.runner=framegen-debian",
-                         "-v", f"{runner_sdk}:/cache/sdk:ro"])
+                         "-v", f"{runner_sdk}:/cache/sdk:ro", *dependencies])
         for item in env:
             opts.extend(["-e", item])
         subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
@@ -115,15 +140,17 @@ def build(work, cache, target, rebuild):
         run(builder, "bash", "ci/gradle.sh", ":app:testDefaultDebugUnitTest", ":app:assembleDefaultRelease")
     else:
         print(f"Building {target} native libraries and models...", flush=True)
-        run(builder, "bash", "ci/gradle.sh", ":app:compileDefaultReleaseKotlin", ":app:testDefaultDebugUnitTest")
-        run(builder, "bash", "ci/lsfg.sh")
+        run(builder, "bash", "ci/gradle.sh", ":app:compileDefaultReleaseKotlin", ":app:testDefaultDebugUnitTest",
+            dependencies=gradle)
+        run(builder, "bash", "ci/lsfg.sh", dependencies=sources)
         converter = image(work, "Dockerfile")
         run(converter, "bash", "ci/prepare.sh", "--inside-converter",
-            env=("HOME=/tmp", "GITHUB_ENV=/work/.qairt-env"))
+            env=("HOME=/tmp", "GITHUB_ENV=/work/.qairt-env"), dependencies=sources)
         qairt = (work / ".qairt-env").read_text().strip()
         if not re.fullmatch(r"QAIRT_SDK_ROOT=/work/\.local/ci/qairt/[0-9.]+", qairt):
             raise ValueError("Missing QAIRT SDK path")
-        run(builder, "bash", "ci/build.sh", env=(qairt, "BUILD_UNSIGNED_RELEASE=1"))
+        run(builder, "bash", "ci/build.sh", env=(qairt, "BUILD_UNSIGNED_RELEASE=1"),
+            dependencies=sources + gradle)
     run(builder, "bash", "ci/check-unsigned.sh", APK)
     if not runner_sdk and not cached:
         save_native(main, archive, key)

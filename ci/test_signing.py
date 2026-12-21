@@ -178,7 +178,8 @@ class HandoffTest(unittest.TestCase):
         sdk = self.root / "runner-sdk"
         (sdk / "licenses").mkdir(parents=True)
         (sdk / "licenses/android-sdk-license").touch()
-        with patch.dict(os.environ, FRAMEGEN_RUNNER_SDK=str(sdk)):
+        with TemporaryDirectory() as runner_root, patch.dict(
+                os.environ, FRAMEGEN_RUNNER_SDK=str(sdk), FRAMEGEN_RUNNER_ROOT=runner_root):
             self.check_builds(True)
         self.assertFalse(list((self.root / "cache").glob("*.zip")))
 
@@ -199,8 +200,18 @@ class HandoffTest(unittest.TestCase):
                 self.assertIn("FRAMEGEN_GROUP=" + target, args)
                 self.assertNotIn("KEYSTORE", " ".join(args))
                 self.assertEqual("dev.framegen.runner=framegen-debian" in args, runner)
+                sources = runner and any(s in args for s in ("ci/lsfg.sh", "ci/prepare.sh", "ci/build.sh"))
+                gradle = runner and ("ci/gradle.sh" in args or "ci/build.sh" in args)
+                self.assertEqual("FRAMEGEN_SOURCE_CACHE=/cache/sources" in args, sources)
+                self.assertEqual("FRAMEGEN_REFRESH_DOWNLOADS=true" in args, sources and force)
                 if runner:
                     self.assertIn(f"{self.root / 'runner-sdk'}:/cache/sdk:ro", args)
+                    persistent = Path(os.environ["FRAMEGEN_RUNNER_ROOT"]).resolve() / "dependencies-v1"
+                    for folder in ("sources", "gradle/wrapper/dists", "gradle/caches/modules-2"):
+                        self.assertTrue((persistent / folder).is_dir())
+                        self.assertEqual(f"{persistent / folder}:/cache/{folder}" in args,
+                                         sources if folder == "sources" else gradle)
+                    self.assertNotIn(f"{persistent / 'gradle'}:/cache/gradle", args)
                 calls.append(args)
                 if "ci/prepare.sh" in args:
                     self.assertIn("--inside-converter", args)
@@ -216,7 +227,8 @@ class HandoffTest(unittest.TestCase):
                     apk.parent.mkdir(parents=True)
                     apk.write_bytes(self.data)
 
-            with patch.object(build_linux, "ROOT", self.root), \
+            with patch.dict(os.environ, FRAMEGEN_REFRESH_DOWNLOADS=str(force).lower()), \
+                    patch.object(build_linux, "ROOT", self.root), \
                     patch.object(build_linux, "snapshot", return_value="hash"), \
                     patch.object(build_linux, "image", return_value="image"), \
                     patch.object(os, "getuid", create=True, return_value=1000), \

@@ -37,7 +37,11 @@ python3 ci/signing.py upload elite         # 使用上一步的 APK，上传并�
 
 在 **Actions → FrameGen Android → Run workflow** 选择要构建的可信分支、`build_server` 和下表中的 `target`。默认的 `github-hosted` 使用 GitHub Ubuntu 24.04。选择 `framegen-debian` 时，专用 Debian Runner 运行 Docker 编译，离线时任务会排队。两条路径和独立的仅签名工作流均在 GitHub 官方机器上签名。最终产物 `FrameGen-<target>-<运行编号>` 保留 7 天。
 
-Debian 只生成未签名 APK。服务器使用独立工作目录和只读 SDK，任务结束后清理构建容器、工作区、Gradle 缓存和本次编译产物。服务重启及下一次任务开始时再次清理。保留 SDK、Docker 工具链镜像和 Runner 注册信息，不清理个人工作区。签名任务完成后尝试删除本次 `unsigned-` 中间产物，若取消、未获审批或删除失败，保留期为 1 天。
+Debian 只生成未签名 APK。服务器使用独立工作目录和只读 SDK，任务结束后清理构建容器、工作区和本次编译产物。服务重启及下一次任务开始时再次清理。保留 SDK、Docker 工具链镜像、依赖下载缓存和 Runner 注册信息，不清理个人工作区。签名任务完成后尝试删除本次 `unsigned-` 中间产物，若取消、未获审批或删除失败，保留期为 1 天。
+
+选择 `framegen-debian` 时，首次构建会自动创建 `$FRAMEGEN_RUNNER_ROOT/dependencies-v1/`。后续构建复用本机的第三方源码、QAIRT 压缩包、ONNX 模型、校准视频、Gradle 发行包和 Maven 依赖。不同版本的 QAIRT 分开存放。固定版本的源码直接从缓存恢复，跟随上游 HEAD 的仓库仍会联网查询提交号。日志中的 `Cache hit` 表示复用，`Fetching` 表示下载。每次都从干净的源码重新编译原生库、转换模型并打包。
+
+勾选 `refresh_downloads` 可强制重新下载本次构建使用的第三方源码、QAIRT、模型和校准视频。Gradle 仍按自身策略管理依赖。此选项仅对自建服务器生效，现有 Runner 无需重装。缓存只保存在专用服务器上，请勿与不可信任务共享。
 
 Runner 使用专属标签 `framegen-debian`，仅接受所有者手动发起的 `build.yml` 编译任务。仓库是公开的，服务账号有 Docker 权限，切勿将此机器分配给 PR、外部贡献者代码或未经审查的工作流。参见 [GitHub 自托管安全建议](https://docs.github.com/en/actions/reference/security/secure-use)。服务脚本见 [ci/runner](ci/runner)，安装副本位于 `~/.local/share/framegen-actions/`，独立于仓库检出。更新仓库不会自动替换已安装的检查与清理脚本。
 
