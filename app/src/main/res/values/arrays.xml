@@ -43,92 +43,27 @@
         <item>device</item>
     </string-array>
 
-    <!-- obtained from mpv -scale=help -->
-    <string-array name="scaler_list" translatable="false">
-        <item>bilinear</item>
-        <item>bicubic_fast</item>
-        <item>oversample</item>
-        <item>spline16</item>
-        <item>spline36</item>
-        <item>spline64</item>
-        <item>sinc</item>
-        <item>lanczos</item>
-        <item>ginseng</item>
-        <item>jinc</item>
-        <item>ewa_lanczos</item>
-        <item>ewa_hanning</item>
-        <item>ewa_ginseng</item>
-        <item>ewa_lanczossharp</item>
-        <item>ewa_lanczos4sharpest</item>
-        <item>ewa_lanczossoft</item>
-        <item>haasnsoft</item>
-        <item>bicubic</item>
-        <item>hermite</item>
-        <item>catmull_rom</item>
-        <item>mitchell</item>
-        <item>robidoux</item>
-        <item>robidouxsharp</item>
-        <item>ewa_robidoux</item>
-        <item>ewa_robidouxsharp</item>
-        <item>box</item>
-        <item>nearest</item>
-        <item>triangle</item>
-        <item>gaussian</item>
-        <item>bartlett</item>
-        <item>cosine</item>
-        <item>tukey</item>
-        <item>hamming</item>
-        <item>quadric</item>
-        <item>welch</item>
-        <item>kaiser</item>
-        <item>blackman</item>
-        <item>sphinx</item>
-    </string-array>
-    <!-- from the manual section on -tscale -->
-    <string-array name="temporal_scaler_list" translatable="false">
-        <item>oversample</item>
-        <item>linear</item>
-        <item>catmull_rom</item>
-        <item>mitchell</item>
-        <item>gaussian</item>
-        <item>bicubic</item>
-    </string-array>
 
-    <string-array name="deband_entries">
-        <item>Disabled</item>
-        <item>CPU</item>
-        <item>GPU</item>
-    </string-array>
-    <string-array name="deband_values" translatable="false">
-        <item></item>
-        <item>gradfun</item>
-        <item>gpu</item>
-    </string-array>
 
-    <string-array name="video_sync" translatable="false">
-        <item>audio</item>
-        <item>display-resample</item>
-        <item>display-resample-vdrop</item>
-        <item>display-vdrop</item>
-        <item>display-adrop</item>
-        <!-- omitted modes:
-            "The modes with desync in their names [...] are meant for testing, not serious use."
-        -->
-    </string-array>
 
-    <string-array name="stats_entries">
-        <item>None</item>
-        <item>Decode and presentation FPS, dropped frames</item>
-        <item>stats.lua: General</item>
-        <item>stats.lua: Timings</item>
-        <item>stats.lua: Cache</item>
+    <string-array name="playback_stats_entries">
+        <item>Off</item>
+        <item>Frame rate and drops</item>
+        <item>Video and decoder</item>
+        <item>Frame generation timing</item>
+        <item>Network buffer</item>
+    </string-array>
+    <string-array name="upscale_labels">
+        <item>Automatic (recommended)</item>
+        <item>Power saver</item>
+        <item>Sharp</item>
     </string-array>
     <string-array name="stats_values" translatable="false">
         <item></item>
         <item>native_fps</item>
-        <item>lua1</item>
-        <item>lua2</item>
-        <item>lua3</item>
+        <item>video</item>
+        <item>timing</item>
+        <item>buffer</item>
     </string-array>
 
     <string-array name="gestures_entries">
@@ -174,14 +109,6 @@
         <item>playpause</item>
         <item>custom</item>
     </string-array>
-    <string-array name="frame_generation_hardware_entries">
-        <item>NPU · ANVIL (recommended)</item>
-        <item>GPU · Vulkan (no NPU required)</item>
-    </string-array>
-    <string-array name="frame_generation_hardware_values" translatable="false">
-        <item>npu</item>
-        <item>gpu</item>
-    </string-array>
     <string-array name="lsfg_flow_entries">
         <item>Performance · 1024 × 576</item>
         <item>Balanced · 1280 × 720</item>
@@ -191,9 +118,5 @@
         <item>1024</item>
         <item>1280</item>
         <item>1536</item>
-    </string-array>
-    <string-array name="lsfg_hardware_entries">
-        <item>NPU · Hexagon Tier 2</item>
-        <item>GPU · LSFG Vulkan (experimental)</item>
     </string-array>
 </resources>

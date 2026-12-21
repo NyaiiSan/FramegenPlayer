@@ -44,7 +44,7 @@ static bool fg_cut(const uint8_t *a, int sa, const uint8_t *b, int sb, int w, in
 // motion refers to a different frame (B frames) or is missing. Each 24x24
 // block searches a sparse grid at decreasing radii, preferring small motion.
 static void fg_motion(const uint8_t *a, int sa, const uint8_t *b, int sb,
-                      int w, int h, float *fx, float *fy)
+                      int w, int h, float *fx, float *fy, int spacing)
 {
     for (int y = 0; y < h; y += 24) {
         for (int x = 0; x < w; x += 24) {
@@ -55,21 +55,26 @@ static void fg_motion(const uint8_t *a, int sa, const uint8_t *b, int sb,
                     for (int dx = cx-step; dx <= cx+step; dx += step) {
                         if (x-dx < 0 || x+24-dx > w || y-dy < 0 || y+24-dy > h)
                             continue;
+                        // The previous winner was already scored. Ties never replace it.
+                        if (step < 8 && dx == cx && dy == cy) continue;
                         int score = abs(dx) + abs(dy);
                         for (int j = 2; j < 24; j += 5) {
                             const uint8_t *src = a + (y+j-dy)*sa+x-dx;
                             const uint8_t *dst = b + (y+j)*sb+x;
                             for (int i = 2; i < 24; i += 5)
                                 score += abs(src[i] - dst[i]);
+                            if (score >= best) break;
                         }
                         if (score < best) { best = score; bx = dx; by = dy; }
                     }
                 if (best == 0) break;
             }
-            for (int j = y; j < y+24 && j < h; j++)
-                for (int i = x; i < x+24 && i < w; i++) {
-                    fx[j*w+i] = bx;
-                    fy[j*w+i] = by;
+            // The 24-pixel blocks align to both the dense and 1-in-4 grids.
+            for (int j = y; j < y+24 && j < h; j += spacing)
+                for (int i = x; i < x+24 && i < w; i += spacing) {
+                    int pos = (j / spacing) * (w / spacing) + i / spacing;
+                    fx[pos] = bx;
+                    fy[pos] = by;
                 }
         }
     }

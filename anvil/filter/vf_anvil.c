@@ -1133,12 +1133,13 @@ static void vk_cleanup(struct vk_compute *vk)
 // Section 3: Prealign v2 functions (frozen recipe, CPU fallback)
 // ====================================================================
 
-// Dense flow from AVMotionVector[]: ZOH fill
+// Fill only the flow samples used by the next stage.
 static void zoh_fill(const AVMotionVector *mvs, int n_mvs,
-                     float *fx, float *fy, int H, int W)
+                     float *fx, float *fy, int H, int W, int spacing)
 {
-    memset(fx, 0, H * W * sizeof(float));
-    memset(fy, 0, H * W * sizeof(float));
+    int stride = W / spacing;
+    memset(fx, 0, (H / spacing) * stride * sizeof(float));
+    memset(fy, 0, (H / spacing) * stride * sizeof(float));
     for (int i = 0; i < n_mvs; i++) {
         const AVMotionVector *m = &mvs[i];
         if (m->source != -1) continue;
@@ -1149,9 +1150,15 @@ static void zoh_fill(const AVMotionVector *mvs, int n_mvs,
         int x0 = bx < 0 ? 0 : bx, y0 = by < 0 ? 0 : by;
         int x1 = bx + m->w > W ? W : bx + m->w;
         int y1 = by + m->h > H ? H : by + m->h;
+        if (x0 >= x1 || y0 >= y1) continue;
+        // A sample belongs to the block iff x0 <= sample * spacing < x1.
+        x0 = (x0 + spacing - 1) / spacing;
+        x1 = (x1 + spacing - 1) / spacing;
+        y0 = (y0 + spacing - 1) / spacing;
+        y1 = (y1 + spacing - 1) / spacing;
         for (int y = y0; y < y1; y++) {
-            float *fx_row = fx + y * W + x0;
-            float *fy_row = fy + y * W + x0;
+            float *fx_row = fx + y * stride + x0;
+            float *fy_row = fy + y * stride + x0;
             int w = x1 - x0;
 #ifdef __ARM_NEON
             float32x4_t vmx = vdupq_n_f32(mx);
@@ -1676,7 +1683,7 @@ struct qnn_state {
     Qnn_GraphHandle_t graph;
     QnnSystemContext_Handle_t sys_ctx;
 
-    // I/O tensor arrays for graphExecute (aliases to current double-buffer slot)
+    // I/O tensor arrays for graphExecute
     Qnn_Tensor_t in_tensors[QNN_MAX_TENSORS];
     Qnn_Tensor_t out_tensors[QNN_MAX_TENSORS];
     uint32_t n_in, n_out;
@@ -1685,7 +1692,7 @@ struct qnn_state {
     uint32_t power_config_id;
     int power_config_set;  // 1 if we got a valid powerConfigId
 
-    // Pre-allocated user-facing float32 I/O buffers (aliases to current slot)
+    // Pre-allocated user-facing float32 I/O buffers
     float *input_buf;    // H*W*6 float32 NHWC
     float *output_buf;   // H*W*3 float32 NHWC
     uint32_t in_elems, out_elems;   // total element count
@@ -1695,17 +1702,8 @@ struct qnn_state {
     int output_is_quantized;  // 1 if output tensor is uint8 quantized
     float in_scale, out_scale;
     int32_t in_offset, out_offset;
-    uint8_t *in_quant_buf;    // uint8 buffer for graphExecute input (alias)
-    uint8_t *out_quant_buf;   // uint8 buffer for graphExecute output (alias)
-
-    // Double-buffer for pipeline parallelism (Phase B)
-    int buf_idx;                          // current buffer index (0 or 1)
-    uint8_t  *in_quant_buf_db[2];         // uint8 NHWC input per buffer
-    uint8_t  *out_quant_buf_db[2];        // uint8 NHWC output per buffer
-    float    *input_buf_db[2];            // float NHWC input per buffer
-    float    *output_buf_db[2];           // float NHWC output per buffer
-    Qnn_Tensor_t in_tensors_db[2][QNN_MAX_TENSORS];
-    Qnn_Tensor_t out_tensors_db[2][QNN_MAX_TENSORS];
+    uint8_t *in_quant_buf;    // uint8 buffer for graphExecute input
+    uint8_t *out_quant_buf;   // uint8 buffer for graphExecute output
 
     int ready;
 };
@@ -1959,24 +1957,19 @@ static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
                 (unsigned)out_dt, q->out_scale, (int)q->out_offset);
     }
 
-    // Allocate double-buffered I/O for pipeline parallelism (Phase B).
-    // Each slot has its own input/output buffers and tensor arrays.
-    for (int db = 0; db < 2; db++) {
-        if (!q->input_is_quantized)
-            q->input_buf_db[db] = (float *)calloc(q->in_elems, sizeof(float));
-        if (!q->output_is_quantized)
-            q->output_buf_db[db] = (float *)calloc(q->out_elems, sizeof(float));
-        if (q->input_is_quantized)
-            q->in_quant_buf_db[db] = (uint8_t *)calloc(q->in_elems, sizeof(uint8_t));
-        if (q->output_is_quantized)
-            q->out_quant_buf_db[db] = (uint8_t *)calloc(q->out_elems, sizeof(uint8_t));
+    // The queue worker owns one complete QNN invocation at a time.
+    if (q->input_is_quantized)
+        q->in_quant_buf = calloc(q->in_elems, 1);
+    else
+        q->input_buf = calloc(q->in_elems, sizeof(float));
+    if (q->output_is_quantized)
+        q->out_quant_buf = calloc(q->out_elems, 1);
+    else
+        q->output_buf = calloc(q->out_elems, sizeof(float));
+    if ((!q->input_buf && !q->in_quant_buf) || (!q->output_buf && !q->out_quant_buf)) {
+        free(binary);
+        return -1;
     }
-    // Set initial aliases to slot 0
-    q->buf_idx = 0;
-    q->input_buf     = q->input_buf_db[0];
-    q->output_buf    = q->output_buf_db[0];
-    q->in_quant_buf  = q->in_quant_buf_db[0];
-    q->out_quant_buf = q->out_quant_buf_db[0];
 
     // Load context from binary
     Qnn_ErrorHandle_t ctx_err = q->qnn.contextCreateFromBinary(
@@ -2089,69 +2082,51 @@ static int qnn_init(struct qnn_state *q, struct mp_filter *f, int W, int H)
         }
     }
 
-    // Set up tensor arrays for both double-buffer slots
-    for (int db = 0; db < 2; db++) {
-        uint32_t in_off_bytes = 0;
-        for (uint32_t i = 0; i < q->n_in && i < QNN_MAX_TENSORS; i++) {
-            q->in_tensors_db[db][i] = meta_inputs[i];
-            q->in_tensors_db[db][i].v1.memType = QNN_TENSORMEMTYPE_RAW;
-            uint32_t elem = 1;
-            for (uint32_t d = 0; d < q->in_tensors_db[db][i].v1.rank; d++)
-                elem *= q->in_tensors_db[db][i].v1.dimensions[d];
-            if (q->input_is_quantized) {
-                uint32_t sz = elem * sizeof(uint8_t);
-                q->in_tensors_db[db][i].v1.clientBuf.data = q->in_quant_buf_db[db] + in_off_bytes;
-                q->in_tensors_db[db][i].v1.clientBuf.dataSize = sz;
-                in_off_bytes += sz;
-            } else {
-                uint32_t sz = elem * sizeof(float);
-                q->in_tensors_db[db][i].v1.clientBuf.data = (uint8_t *)q->input_buf_db[db] + in_off_bytes;
-                q->in_tensors_db[db][i].v1.clientBuf.dataSize = sz;
-                in_off_bytes += sz;
-            }
-        }
-
-        uint32_t out_off_bytes = 0;
-        for (uint32_t i = 0; i < q->n_out && i < QNN_MAX_TENSORS; i++) {
-            q->out_tensors_db[db][i] = meta_outputs[i];
-            q->out_tensors_db[db][i].v1.memType = QNN_TENSORMEMTYPE_RAW;
-            uint32_t elem = 1;
-            for (uint32_t d = 0; d < q->out_tensors_db[db][i].v1.rank; d++)
-                elem *= q->out_tensors_db[db][i].v1.dimensions[d];
-            if (q->output_is_quantized) {
-                uint32_t sz = elem * sizeof(uint8_t);
-                q->out_tensors_db[db][i].v1.clientBuf.data = q->out_quant_buf_db[db] + out_off_bytes;
-                q->out_tensors_db[db][i].v1.clientBuf.dataSize = sz;
-                out_off_bytes += sz;
-            } else {
-                uint32_t sz = elem * sizeof(float);
-                q->out_tensors_db[db][i].v1.clientBuf.data = (uint8_t *)q->output_buf_db[db] + out_off_bytes;
-                q->out_tensors_db[db][i].v1.clientBuf.dataSize = sz;
-                out_off_bytes += sz;
-            }
+    uint32_t in_off_bytes = 0;
+    for (uint32_t i = 0; i < q->n_in && i < QNN_MAX_TENSORS; i++) {
+        q->in_tensors[i] = meta_inputs[i];
+        q->in_tensors[i].v1.memType = QNN_TENSORMEMTYPE_RAW;
+        uint32_t elem = 1;
+        for (uint32_t d = 0; d < q->in_tensors[i].v1.rank; d++)
+            elem *= q->in_tensors[i].v1.dimensions[d];
+        if (q->input_is_quantized) {
+            uint32_t sz = elem * sizeof(uint8_t);
+            q->in_tensors[i].v1.clientBuf.data = q->in_quant_buf + in_off_bytes;
+            q->in_tensors[i].v1.clientBuf.dataSize = sz;
+            in_off_bytes += sz;
+        } else {
+            uint32_t sz = elem * sizeof(float);
+            q->in_tensors[i].v1.clientBuf.data = (uint8_t *)q->input_buf + in_off_bytes;
+            q->in_tensors[i].v1.clientBuf.dataSize = sz;
+            in_off_bytes += sz;
         }
     }
-    // Initialize active tensors from slot 0
-    memcpy(q->in_tensors,  q->in_tensors_db[0],  sizeof(q->in_tensors));
-    memcpy(q->out_tensors, q->out_tensors_db[0], sizeof(q->out_tensors));
+
+    uint32_t out_off_bytes = 0;
+    for (uint32_t i = 0; i < q->n_out && i < QNN_MAX_TENSORS; i++) {
+        q->out_tensors[i] = meta_outputs[i];
+        q->out_tensors[i].v1.memType = QNN_TENSORMEMTYPE_RAW;
+        uint32_t elem = 1;
+        for (uint32_t d = 0; d < q->out_tensors[i].v1.rank; d++)
+            elem *= q->out_tensors[i].v1.dimensions[d];
+        if (q->output_is_quantized) {
+            uint32_t sz = elem * sizeof(uint8_t);
+            q->out_tensors[i].v1.clientBuf.data = q->out_quant_buf + out_off_bytes;
+            q->out_tensors[i].v1.clientBuf.dataSize = sz;
+            out_off_bytes += sz;
+        } else {
+            uint32_t sz = elem * sizeof(float);
+            q->out_tensors[i].v1.clientBuf.data = (uint8_t *)q->output_buf + out_off_bytes;
+            q->out_tensors[i].v1.clientBuf.dataSize = sz;
+            out_off_bytes += sz;
+        }
+    }
 
     free(binary);
     q->ready = 1;
     MP_INFO(f, "QNN: initialized (in=%u elems, out=%u elems, in_quant=%d, out_quant=%d)\n",
             q->in_elems, q->out_elems, q->input_is_quantized, q->output_is_quantized);
     return 0;
-}
-
-// Switch active double-buffer slot: update aliases to point to slot `idx`
-static void qnn_switch_buffer(struct qnn_state *q, int idx)
-{
-    q->buf_idx = idx;
-    q->in_quant_buf  = q->in_quant_buf_db[idx];
-    q->out_quant_buf = q->out_quant_buf_db[idx];
-    q->input_buf     = q->input_buf_db[idx];
-    q->output_buf    = q->output_buf_db[idx];
-    memcpy(q->in_tensors,  q->in_tensors_db[idx],  sizeof(q->in_tensors));
-    memcpy(q->out_tensors, q->out_tensors_db[idx], sizeof(q->out_tensors));
 }
 
 // Execute QNN graph on the CURRENT buffer slot's tensor arrays.
@@ -2171,12 +2146,10 @@ static void qnn_cleanup(struct qnn_state *q)
     if (q->context) q->qnn.contextFree(q->context, NULL);
     if (q->backend) q->qnn.backendFree(q->backend);
     if (q->sys_ctx) q->sys.systemContextFree(q->sys_ctx);
-    for (int db = 0; db < 2; db++) {
-        free(q->input_buf_db[db]);
-        free(q->output_buf_db[db]);
-        free(q->in_quant_buf_db[db]);
-        free(q->out_quant_buf_db[db]);
-    }
+    free(q->input_buf);
+    free(q->output_buf);
+    free(q->in_quant_buf);
+    free(q->out_quant_buf);
     if (q->htp_lib) dlclose(q->htp_lib);
     if (q->sys_lib) dlclose(q->sys_lib);
     memset(q, 0, sizeof(*q));
@@ -2186,23 +2159,16 @@ static void qnn_cleanup(struct qnn_state *q)
 // Section 8: Filter state and workspace
 // ====================================================================
 
-enum anvil_state {
-    STATE_NEED_INPUT,
-    STATE_HAVE_INTERP,   // interpolated frame ready (or in-flight), output it next
-    STATE_HAVE_CURR,     // interpolated already output, output stored curr next
-};
-
 struct fg_opts { int mult, flow; bool lsfg; bool gpu; };
 
 struct priv {
-    int mult, next, count, emitted, estimated;
+    int mult, emitted;
+    double inference_ms;
     bool lsfg;
     bool gpu, lsfg_failed;
     struct lsfg_video service;
     struct lsfg_queue queue;
     int flow;
-    struct mp_image *generated[3];
-    enum anvil_state state;
     struct mp_image_pool *input_pool;
     SwsContext *input_sws;
     bool input_failed;
@@ -2211,12 +2177,6 @@ struct priv {
 
     // Previous frame for interpolation
     struct mp_image *prev;
-
-    // Stored interpolated frame (output in HAVE_INTERP state)
-    struct mp_image *interp;
-
-    // Stored original curr frame (output in HAVE_CURR state)
-    struct mp_frame stored_curr;
 
     // Prealign workspace (CPU fallback path)
     int alloc_w, alloc_h;
@@ -2239,39 +2199,6 @@ struct priv {
     // QNN state
     struct qnn_state qnn;
     int qnn_checked;
-
-    // ---- Pipeline parallelism (Phase B) ----
-    // HTP async thread: runs QNN inference in background, overlapping with
-    // downstream rendering of the original frame.
-    pthread_t       htp_thread;
-    pthread_mutex_t htp_mutex;
-    pthread_cond_t  htp_ready_cond;   // signaled when HTP result is ready
-    pthread_cond_t  htp_start_cond;   // signaled when new HTP work is submitted
-    int htp_has_work;                 // 1 = HTP thread should run inference
-    int htp_result_ready;             // 1 = HTP finished, result available
-    int htp_ok;                       // result of last inference (1=success)
-    int htp_shutdown;                 // 1 = thread should exit
-    int htp_thread_created;           // 1 = pthread_create succeeded
-
-    // Captured tensor arrays for the HTP thread to use (set at kick time,
-    // before the double-buffer is flipped for the next frame).
-    Qnn_Tensor_t htp_in_tensors[QNN_MAX_TENSORS];
-    Qnn_Tensor_t htp_out_tensors[QNN_MAX_TENSORS];
-
-    // Double-buffered pending state for HTP overlap
-    struct {
-        int active;                   // 1 = HTP in flight for this slot
-        int use_quant_path;           // which warp path was used
-        int buf_idx;                  // which QNN double-buffer slot has the data
-        struct mp_image *out;         // pre-allocated output image for Phase 4
-        double pts_prev;              // prev->pts for midpoint PTS
-        double pts_curr;              // curr->pts for midpoint PTS
-        double t_total;               // start time for total timing
-        double t_p1a;                 // Phase 1a timing
-        double t_gpu;                 // GPU timing
-        double t_copy;                // copy timing
-    } pend[2];
-    int pend_cur;                     // slot that start_interpolation writes to (0 or 1)
 
 };
 
@@ -2300,18 +2227,18 @@ static void alloc_workspace(struct priv *p, int w, int h)
     p->sH = h / PA_DS; p->sW = w / PA_DS;
     int spx = p->sH * p->sW;
 
-    p->flow_x  = calloc(px, sizeof(float));
-    p->flow_y  = calloc(px, sizeof(float));
-    p->sm_a    = malloc(spx * sizeof(float));
-    p->sm_b    = malloc(spx * sizeof(float));
-    p->sm_tmp  = malloc(spx * sizeof(float));
-
-    for (int c = 0; c < 3; c++)
-        p->blend_rgb[c] = malloc(px * sizeof(float));
-
-    // Cached NHWC buffer for SSBO->cached copy (only used when Vulkan active)
-    p->nhwc_cached_size = (size_t)px * 6 * sizeof(float);
-    p->nhwc_cached = malloc(p->nhwc_cached_size);
+    if (!p->vk.ready) {
+        p->flow_x = calloc(px, sizeof(float));
+        p->flow_y = calloc(px, sizeof(float));
+        p->sm_a = malloc(spx * sizeof(float));
+        p->sm_b = malloc(spx * sizeof(float));
+        p->sm_tmp = malloc(spx * sizeof(float));
+    }
+    if (!p->gpu && (!p->vk.ready || !p->qnn.input_is_quantized)) {
+        for (int c = 0; c < 3; c++) p->blend_rgb[c] = malloc(px * sizeof(float));
+        p->nhwc_cached_size = (size_t)px * 6 * sizeof(float);
+        p->nhwc_cached = malloc(p->nhwc_cached_size);
+    }
 
     p->alloc_w = w; p->alloc_h = h;
 }
@@ -2344,265 +2271,8 @@ static double get_time_ms(void)
 }
 
 // ====================================================================
-// Section 9a: HTP async thread for pipeline parallelism (Phase B)
-// ====================================================================
-
-static void *htp_thread_fn(void *arg)
-{
-    struct priv *p = (struct priv *)arg;
-    pthread_mutex_lock(&p->htp_mutex);
-    while (!p->htp_shutdown) {
-        // Wait for work
-        while (!p->htp_has_work && !p->htp_shutdown)
-            pthread_cond_wait(&p->htp_start_cond, &p->htp_mutex);
-        if (p->htp_shutdown)
-            break;
-        p->htp_has_work = 0;
-        pthread_mutex_unlock(&p->htp_mutex);
-
-        // Run QNN inference using captured tensor arrays (blocking, ~13ms on HTP).
-        // We use htp_in/out_tensors which were captured at kick time, NOT the
-        // live qnn.in/out_tensors which may have been flipped to the next buffer.
-        Qnn_ErrorHandle_t err = p->qnn.qnn.graphExecute(
-            p->qnn.graph,
-            p->htp_in_tensors, p->qnn.n_in,
-            p->htp_out_tensors, p->qnn.n_out,
-            NULL, NULL);
-
-        pthread_mutex_lock(&p->htp_mutex);
-        p->htp_ok = (err == QNN_SUCCESS) ? 1 : 0;
-        p->htp_result_ready = 1;
-        pthread_cond_signal(&p->htp_ready_cond);
-    }
-    pthread_mutex_unlock(&p->htp_mutex);
-    return NULL;
-}
-
-// Kick HTP inference asynchronously. The current QNN buffer slot must already
-// be filled with input data. Captures the tensor arrays before signaling so
-// the main thread can safely flip the double-buffer for the next frame.
-static void htp_kick_async(struct priv *p)
-{
-    // Capture current tensor arrays before they get flipped
-    memcpy(p->htp_in_tensors,  p->qnn.in_tensors,  sizeof(p->htp_in_tensors));
-    memcpy(p->htp_out_tensors, p->qnn.out_tensors, sizeof(p->htp_out_tensors));
-
-    pthread_mutex_lock(&p->htp_mutex);
-    p->htp_has_work = 1;
-    p->htp_result_ready = 0;
-    pthread_cond_signal(&p->htp_start_cond);
-    pthread_mutex_unlock(&p->htp_mutex);
-}
-
-// Wait for the async HTP inference to complete. Returns the qnn_ok status.
-static int htp_wait(struct priv *p)
-{
-    pthread_mutex_lock(&p->htp_mutex);
-    while (!p->htp_result_ready)
-        pthread_cond_wait(&p->htp_ready_cond, &p->htp_mutex);
-    int ok = p->htp_ok;
-    p->htp_result_ready = 0;
-    pthread_mutex_unlock(&p->htp_mutex);
-    return ok;
-}
-
-// ====================================================================
-// Section 9b: start_interpolation / finish_interpolation (GPU/Q async path)
-// ====================================================================
-
-// Start interpolation: runs P1a + GPU + copy + kicks HTP async.
-// Saves pending data for finish_interpolation. Only for GPU quantized path.
-static void start_interpolation(struct priv *p, struct mp_filter *f,
-                                 struct mp_image *prev, struct mp_image *curr,
-                                 const AVMotionVector *mvs, int n_mvs)
-{
-    int W = curr->w, H = curr->h;
-    double t_phase;
-
-    // ---- Phase 1a: CPU ZOH + downsample -> SSBO mapped memory ----
-    t_phase = get_time_ms();
-    if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
-    int dH, dW;
-    downsample(p->flow_x, p->vk.sm_fx_a_ptr, H, W, PA_DS, &dH, &dW);
-    downsample(p->flow_y, p->vk.sm_fy_a_ptr, H, W, PA_DS, &dH, &dW);
-    int y_stride, uv_stride, u_off, v_off;
-    vk_pack_yuv(p->vk.prev_yuv_ptr,
-                 prev->planes[0], prev->stride[0],
-                 prev->planes[1], prev->stride[1],
-                 prev->planes[2], prev->stride[2],
-                 W, H, &y_stride, &uv_stride, &u_off, &v_off);
-    vk_pack_yuv(p->vk.curr_yuv_ptr,
-                 curr->planes[0], curr->stride[0],
-                 curr->planes[1], curr->stride[1],
-                 curr->planes[2], curr->stride[2],
-                 W, H, &y_stride, &uv_stride, &u_off, &v_off);
-    p->pend[p->pend_cur].t_p1a = get_time_ms() - t_phase;
-
-    // ---- Phase 1b + Phase 2: GPU dispatches ----
-    float inv_scale = 1.0f / p->qnn.in_scale;
-    int quant_offset = p->qnn.in_offset;
-    t_phase = get_time_ms();
-    vk_dispatch(&p->vk, y_stride, uv_stride, u_off, v_off,
-                 1 /* use_quant */, inv_scale, quant_offset);
-    p->pend[p->pend_cur].t_gpu = get_time_ms() - t_phase;
-
-    // ---- Copy from SSBO to QNN input buffer (current slot) ----
-    t_phase = get_time_ms();
-    {
-        const size_t n = (size_t)W * H * 6;
-#ifdef __ARM_NEON
-        const uint8_t *src = p->vk.nhwc_u8_ptr;
-        uint8_t *dst = p->qnn.in_quant_buf;
-        size_t i = 0;
-        for (; i + 64 <= n; i += 64) {
-            __builtin_prefetch(src + i + 256, 0, 0);
-            uint8x16_t a = vld1q_u8(src + i);
-            uint8x16_t b = vld1q_u8(src + i + 16);
-            uint8x16_t c = vld1q_u8(src + i + 32);
-            uint8x16_t d = vld1q_u8(src + i + 48);
-            vst1q_u8(dst + i, a);
-            vst1q_u8(dst + i + 16, b);
-            vst1q_u8(dst + i + 32, c);
-            vst1q_u8(dst + i + 48, d);
-        }
-        if (i < n) memcpy(dst + i, src + i, n - i);
-#else
-        memcpy(p->qnn.in_quant_buf, p->vk.nhwc_u8_ptr, n);
-#endif
-    }
-    p->pend[p->pend_cur].t_copy = get_time_ms() - t_phase;
-
-    // ---- Pre-allocate output image ----
-    p->pend[p->pend_cur].out = mp_image_new_copy(curr);
-    p->pend[p->pend_cur].pts_prev = prev->pts;
-    p->pend[p->pend_cur].pts_curr = curr->pts;
-    p->pend[p->pend_cur].use_quant_path = 1;
-    p->pend[p->pend_cur].buf_idx = p->qnn.buf_idx;
-
-    // ---- Kick HTP async ----
-    htp_kick_async(p);
-
-    // ---- Flip to the other buffer for the next frame ----
-    qnn_switch_buffer(&p->qnn, 1 - p->qnn.buf_idx);
-
-    p->pend[p->pend_cur].active = 1;
-}
-
-// Finish interpolation: waits for HTP, runs Phase 4, returns completed image.
-// Must be called after start_interpolation when pend[slot].active == 1.
-// The slot parameter selects which pending state to drain.
-static struct mp_image *finish_interpolation(struct priv *p, struct mp_filter *f,
-                                              int slot)
-{
-    int W = p->pend[slot].out->w, H = p->pend[slot].out->h;
-    double t_phase;
-
-    // ---- Wait for HTP ----
-    t_phase = get_time_ms();
-    int qnn_ok = htp_wait(p);
-    double t_p3 = get_time_ms() - t_phase;
-
-    if (!qnn_ok) {
-        MP_WARN(f, "ANVIL: bypass, QNN graphExecute failed\n");
-        p->qnn.ready = 0;
-        p->pend[slot].active = 0;
-        struct mp_image *copy = p->pend[slot].out;
-        p->pend[slot].out = NULL;
-        copy->pts = (p->pend[slot].pts_prev + p->pend[slot].pts_curr) * 0.5;
-        return copy;
-    }
-
-    // ---- Phase 4: dequant + residual + clamp + rgb2yuv ----
-    // Use the buffer slot that HTP wrote to (pend[slot].buf_idx)
-    int htp_buf = p->pend[slot].buf_idx;
-
-    t_phase = get_time_ms();
-    struct mp_image *out = p->pend[slot].out;
-    p->pend[slot].out = NULL;
-
-    int gpu_p4 = 0;
-    if (p->vk.ready && p->vk.residual_yuv_pipe && p->pend[slot].use_quant_path) {
-        // ---- GPU Phase 4 path ----
-        gpu_p4 = 1;
-
-        // Upload QNN output to SSBO
-        memcpy(p->vk.qnn_out_ptr, p->qnn.out_quant_buf_db[htp_buf], (size_t)W * H * 3);
-
-        // Zero the YUV output buffers (required for atomicOr)
-        memset(p->vk.y_ptr, 0, p->vk.y_size);
-        memset(p->vk.u_ptr, 0, p->vk.u_size);
-        memset(p->vk.v_ptr, 0, p->vk.v_size);
-
-        // GPU dispatch
-        struct pc_residual_yuv pc = {
-            .W = W, .H = H,
-            .y_stride = W,
-            .uv_stride = W / 2,
-            .in_scale = p->qnn.in_scale,
-            .in_offset = p->qnn.in_offset,
-            .out_scale = p->qnn.out_scale,
-            .out_offset = p->qnn.out_offset,
-            .qnn_ok = qnn_ok,
-        };
-        vk_dispatch_residual_yuv(&p->vk, &pc);
-
-        // Copy from SSBO to output image planes
-        for (int y = 0; y < H; y++)
-            memcpy(out->planes[0] + y * out->stride[0], p->vk.y_ptr + y * W, W);
-        for (int y = 0; y < H / 2; y++) {
-            memcpy(out->planes[1] + y * out->stride[1], p->vk.u_ptr + y * (W / 2), W / 2);
-            memcpy(out->planes[2] + y * out->stride[2], p->vk.v_ptr + y * (W / 2), W / 2);
-        }
-    } else {
-        // ---- CPU Phase 4 fallback (4 threads) ----
-        pthread_t threads[N_THREADS - 1];
-        struct phase4_args args[N_THREADS];
-        int rows_per = (H / N_THREADS) & ~1;
-
-        for (int t = 0; t < N_THREADS; t++) {
-            args[t].y_start = t * rows_per;
-            args[t].y_end = (t == N_THREADS - 1) ? H : (t + 1) * rows_per;
-            args[t].W = W;
-            args[t].H = H;
-            args[t].blend_r = NULL;
-            args[t].blend_g = NULL;
-            args[t].blend_b = NULL;
-            args[t].nhwc_quant = p->qnn.in_quant_buf_db[htp_buf];
-            args[t].in_scale = p->qnn.in_scale;
-            args[t].in_offset = p->qnn.in_offset;
-            args[t].out_quant_buf = p->qnn.out_quant_buf_db[htp_buf];
-            args[t].output_buf = p->qnn.output_buf_db[htp_buf];
-            args[t].out_scale = p->qnn.out_scale;
-            args[t].out_offset = p->qnn.out_offset;
-            args[t].output_quantized = p->qnn.output_is_quantized;
-            args[t].qnn_ok = qnn_ok;
-            args[t].out_Y = out->planes[0]; args[t].out_ys = out->stride[0];
-            args[t].out_U = out->planes[1]; args[t].out_us = out->stride[1];
-            args[t].out_V = out->planes[2]; args[t].out_vs = out->stride[2];
-        }
-
-        for (int t = 0; t < N_THREADS - 1; t++)
-            pthread_create(&threads[t], NULL, phase4_thread_fn, &args[t]);
-        phase4_thread_fn(&args[N_THREADS - 1]);
-        for (int t = 0; t < N_THREADS - 1; t++)
-            pthread_join(threads[t], NULL);
-    }
-
-    out->pts = (p->pend[slot].pts_prev + p->pend[slot].pts_curr) / 2.0;
-    double t_p4 = get_time_ms() - t_phase;
-    double t_all = get_time_ms() - p->pend[slot].t_total;
-
-    if (p->frame_count % p->log_interval == 0)
-        MP_INFO(f, "ANVIL[GPU/Q/async]: total=%.1fms  P1a=%.1f  GPU=%.1f  copy=%.1f  P3=%.1f  P4%s=%.1f\n",
-                t_all, p->pend[slot].t_p1a, p->pend[slot].t_gpu, p->pend[slot].t_copy, t_p3,
-                gpu_p4 ? "(GPU)" : "", t_p4);
-
-    p->pend[slot].active = 0;
-    return out;
-}
-
-// ====================================================================
-// Section 9c: Synchronous interpolation pipeline
+// ANVIL runs on the same bounded queue as LSFG. The filter can drain
+// earlier frames while this worker runs QNN, Vulkan and color conversion.
 // ====================================================================
 
 // Compute prealigned blend + QNN residual -> full interpolated frame.
@@ -2640,15 +2310,8 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
     if (use_vk) {
         // =============== GPU PATH ===============
 
-        // ---- Phase 1a: CPU ZOH + downsample -> SSBO mapped memory ----
+        // Flow already occupies the sampled Vulkan grid.
         t_phase = get_time_ms();
-        if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
-
-        // Downsample to 1/4 res directly into SSBO mapped pointers
-        int dH, dW;
-        downsample(p->flow_x, p->vk.sm_fx_a_ptr, H, W, PA_DS, &dH, &dW);
-        downsample(p->flow_y, p->vk.sm_fy_a_ptr, H, W, PA_DS, &dH, &dW);
-
         // Pack YUV planes into contiguous SSBO buffers
         int y_stride, uv_stride, u_off, v_off;
         vk_pack_yuv(p->vk.prev_yuv_ptr,
@@ -2754,13 +2417,17 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
             }
         }
         double t_p3 = get_time_ms() - t_phase;
+        p->inference_ms = t_p3;
+        if (!qnn_ok) return NULL;
 
         // ---- Phase 4: Fused dequant+residual+clamp+rgb2yuv ----
         t_phase = get_time_ms();
-        struct mp_image *out = mp_image_new_copy(curr);
+        struct mp_image *out = mp_image_pool_get(p->input_pool, curr->imgfmt, W, H);
+        if (!out) return NULL;
+        mp_image_copy_attributes(out, curr);
         int gpu_p4 = 0;
 
-        if (p->vk.residual_yuv_pipe && use_quant_path) {
+        if (p->vk.residual_yuv_pipe && use_quant_path && p->qnn.output_is_quantized) {
             // ---- GPU Phase 4 path ----
             gpu_p4 = 1;
 
@@ -2843,7 +2510,7 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
 
         // ---- Phase 1: Build dense flow from MVs + prealign v2 ----
         t_phase = get_time_ms();
-        if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
+        if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W, 1);
         run_prealign_v2(p, W, H);
         double t_p1 = get_time_ms() - t_phase;
 
@@ -2916,10 +2583,14 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
             }
         }
         double t_p3 = get_time_ms() - t_phase;
+        p->inference_ms = t_p3;
+        if (!qnn_ok) return NULL;
 
         // ---- Phase 4: Fused dequant+residual+clamp+rgb2yuv (4 threads) ----
         t_phase = get_time_ms();
-        struct mp_image *out = mp_image_new_copy(curr);
+        struct mp_image *out = mp_image_pool_get(p->input_pool, curr->imgfmt, W, H);
+        if (!out) return NULL;
+        mp_image_copy_attributes(out, curr);
         {
             pthread_t threads[N_THREADS - 1];
             struct phase4_args args[N_THREADS];
@@ -2966,24 +2637,26 @@ static struct mp_image *compute_interpolated(struct priv *p, struct mp_filter *f
     }
 }
 
-static void clear_outputs(struct priv *p);
+// Publish complete timestamps immediately. A stationary pair needs the
+// entire batch for caching. The last timestamp always travels with the source.
+static void anvil_output(struct priv *p, struct lsfg_batch *b, int k, struct mp_image *img)
+{
+    lsfg_timestamp(img, p->prev, b->original.data, k, p->mult);
+    b->out[k - 1] = img;
+    if (k < p->mult - 1 && p->service.hold.equal_pairs < 2)
+        lsfg_publish(&p->queue, &b->out[k - 1]);
+}
 
 // GPU-only interpolation does not load QNN at all. The existing block-motion /
 // encoded-MV flow is smoothed by the same Vulkan filters as ANVIL, then every
 // synthetic timestamp is warped directly from prev and curr. This keeps all
 // 2x/3x/4x frames on the GPU instead of asking a single NPU midpoint to carry
 // the extra 3x/4x timestamps through CPU compensation.
-static int compute_interpolated_gpu(struct priv *p, struct mp_filter *f,
-                                    struct mp_image *prev, struct mp_image *curr,
-                                    const AVMotionVector *mvs, int n_mvs)
+static int compute_interpolated_gpu(struct priv *p, struct mp_filter *f, struct lsfg_batch *b,
+                                    struct mp_image *prev, struct mp_image *curr)
 {
     int W = curr->w, H = curr->h;
     double t_total = get_time_ms();
-
-    if (n_mvs) zoh_fill(mvs, n_mvs, p->flow_x, p->flow_y, H, W);
-    int dH, dW;
-    downsample(p->flow_x, p->vk.sm_fx_a_ptr, H, W, PA_DS, &dH, &dW);
-    downsample(p->flow_y, p->vk.sm_fy_a_ptr, H, W, PA_DS, &dH, &dW);
 
     int y_stride, uv_stride, u_off, v_off;
     vk_pack_yuv(p->vk.prev_yuv_ptr,
@@ -3001,19 +2674,17 @@ static int compute_interpolated_gpu(struct priv *p, struct mp_filter *f,
     double t_flow = get_time_ms() - t_total;
     double t_warp = get_time_ms();
     for (int k = 1; k < p->mult; k++) {
-        struct mp_image *img = mp_image_alloc(curr->imgfmt, W, H);
+        struct mp_image *img = mp_image_pool_get(p->input_pool, curr->imgfmt, W, H);
         if (!img) {
             MP_WARN(f, "ANVIL: bypass, GPU output allocation failed\n");
-            clear_outputs(p);
             return -1;
         }
         mp_image_copy_attributes(img, curr);
         vk_dispatch_warp_yuv(&p->vk, p->vk.prev_yuv_buf, p->vk.curr_yuv_buf,
                              (float)k / p->mult, 1.0f);
         vk_copy_warped_yuv(&p->vk, img);
-        p->generated[k - 1] = img;
+        anvil_output(p, b, k, img);
     }
-    p->count = p->mult - 1;
 
     double t_all = get_time_ms() - t_total;
     if (p->frame_count % p->log_interval == 0)
@@ -3023,29 +2694,14 @@ static int compute_interpolated_gpu(struct priv *p, struct mp_filter *f,
 }
 
 // ====================================================================
-// Section 10: Frame doubling state machine
-// ====================================================================
-
-static void clear_outputs(struct priv *p)
+// Expand the QNN midpoint into the requested timestamps.
+static bool expand_midpoint(struct priv *p, struct lsfg_batch *batch, struct mp_image *mid)
 {
-    for (int i = 0; i < 3; i++)
-        mp_image_unrefp(&p->generated[i]);
-    p->next = p->count = 0;
-}
-
-static void expand_midpoint(struct priv *p, struct mp_image *mid)
-{
-    struct mp_image *curr = p->stored_curr.data;
-    if (!mid || !p->qnn.ready) {
-        mp_image_unrefp(&mid);
-        return;
-    }
-    // At 2x the midpoint is already the sole output. Transfer ownership
-    // directly without uploading a 1080p frame to the warp stage.
+    struct mp_image *curr = batch->original.data;
+    if (!mid) return false;
     if (p->mult == 2) {
-        p->generated[0] = mid;
-        p->count = 1;
-        return;
+        anvil_output(p, batch, 1, mid);
+        return true;
     }
     bool gpu_warp = p->vk.ready && p->vk.warp_yuv_pipe && p->vk.W == curr->w &&
                     p->vk.H == curr->h;
@@ -3058,10 +2714,11 @@ static void expand_midpoint(struct priv *p, struct mp_image *mid)
                     curr->w, curr->h, &ys, &uvs, &uo, &vo);
     }
     for (int k = 1; k < p->mult; k++) {
+        struct mp_image *img = NULL;
         if (2*k == p->mult) {
-            p->generated[k-1] = mp_image_new_ref(mid);
+            img = mp_image_new_ref(mid);
         } else if (gpu_warp) {
-            struct mp_image *img = mp_image_alloc(curr->imgfmt, curr->w, curr->h);
+            img = mp_image_pool_get(p->input_pool, curr->imgfmt, curr->w, curr->h);
             if (img) {
                 mp_image_copy_attributes(img, curr);
                 // Each half of the original interval has half the total flow.
@@ -3078,11 +2735,10 @@ static void expand_midpoint(struct priv *p, struct mp_image *mid)
                 vk_dispatch_warp_yuv(&p->vk, a, b, local_t, flow_scale);
                 vk_copy_warped_yuv(&p->vk, img);
             }
-            p->generated[k-1] = img;
         } else {
             // Kept for non-Vulkan callers of the shared filter code.
             struct mp_image *src = 2*k < p->mult ? p->prev : curr;
-            struct mp_image *img = mp_image_alloc(curr->imgfmt, curr->w, curr->h);
+            img = mp_image_pool_get(p->input_pool, curr->imgfmt, curr->w, curr->h);
             if (img) {
                 mp_image_copy_attributes(img, curr);
                 for (int c = 0; c < 3; c++)
@@ -3090,16 +2746,15 @@ static void expand_midpoint(struct priv *p, struct mp_image *mid)
                             mid->planes[c], mid->stride[c], curr->w >> !!c, curr->h >> !!c,
                             c ? 2 : 1, p->vk.sm_fx_b_ptr, p->vk.sm_fy_b_ptr, (float)k/p->mult);
             }
-            p->generated[k-1] = img;
         }
-        if (!p->generated[k-1]) {
-            clear_outputs(p);
+        if (!img) {
             mp_image_unrefp(&mid);
-            return;
+            return false;
         }
+        anvil_output(p, batch, k, img);
     }
     mp_image_unrefp(&mid);
-    p->count = p->mult - 1;
+    return true;
 }
 
 // Replace the owned frame only after a complete conversion. Both the original
@@ -3241,64 +2896,25 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     p->prev = mp_image_new_ref(cur);
 }
 
-static void f_process(struct mp_filter *f)
+static void anvil_run_batch(struct mp_filter *f, struct lsfg_batch *b)
 {
     struct priv *p = f->priv;
-    if (p->lsfg) {
-        if (!p->queue.started) {
-            mp_pin_transfer_data(f->ppins[1], f->ppins[0]);
-        } else if (lsfg_pump(&p->queue) && (++p->emitted == 1 || p->emitted % 60 == 0)) {
-            MP_INFO(f, "FrameGen: LSFG x%d emitted=%d input=%d %s\n",
-                    p->mult, p->emitted, p->queue.emitted_input, p->gpu ? "GPU" : "NPU");
-        }
-        return;
-    }
-    // Do not read another input until all synthetic timestamps and the real
-    // frame have left the filter. This also drains the last pair before EOF.
-    if (p->state != STATE_NEED_INPUT) {
-        if (!mp_pin_in_needs_data(f->ppins[1])) return;
-        if (p->state == STATE_HAVE_INTERP) {
-            struct mp_image *mid = p->pend[p->pend_cur].active
-                ? finish_interpolation(p, f, p->pend_cur) : p->interp;
-            p->interp = NULL;
-            expand_midpoint(p, mid);
-            p->state = STATE_HAVE_CURR;
-        }
-        struct mp_image *curr = p->stored_curr.data;
-        if (p->next < p->count) {
-            struct mp_image *out = p->generated[p->next];
-            p->generated[p->next++] = NULL;
-            out->pts = fg_time(p->prev->pts, curr->pts, p->next, p->mult);
-            out->pkt_duration = (curr->pts - p->prev->pts) / p->mult;
-            // Preserve the source's nominal FPS across the whole chain.
-            // Alternating it can force downstream filters to reconfigure.
-            out->nominal_fps = curr->nominal_fps;
-            mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, out));
-            if (++p->emitted == 1 || p->emitted % 60 == 0)
-                MP_INFO(f, "FrameGen: ANVIL x%d emitted=%d input=%d estimated=%d\n",
-                        p->mult, p->emitted,
-                        p->frame_count, p->estimated);
-            return;
-        }
+    struct lsfg_video *v = &p->service;
+    double start = get_time_ms();
+    if (b->original.type != MP_FRAME_VIDEO || !prepare_video(f, &b->original)) {
         mp_image_unrefp(&p->prev);
-        p->prev = mp_image_new_ref(curr);
-        mp_pin_in_write(f->ppins[1], p->stored_curr);
-        p->stored_curr = (struct mp_frame){0};
-        p->state = STATE_NEED_INPUT;
-        p->count = p->next = 0;
+        lsfg_hold_clear(&v->hold);
+        v->budget = (struct lsfg_budget){0};
         return;
     }
-    if (!mp_pin_can_transfer_data(f->ppins[1], f->ppins[0])) return;
-    struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
-    if (frame.type != MP_FRAME_VIDEO || !prepare_video(f, &frame)) {
-        mp_image_unrefp(&p->prev);
-        mp_pin_in_write(f->ppins[1], frame);
-        return;
-    }
-    struct mp_image *mpi = frame.data;
+    struct mp_image *mpi = b->original.data;
+    b->input_number = p->frame_count;
     int W = mpi->w, H = mpi->h;
-    bool pair = valid_pair(p->prev, mpi);
-    if (!pair) goto passthrough;
+    if (!valid_pair(p->prev, mpi)) {
+        lsfg_hold_clear(&v->hold);
+        if (adjacent_pair(p->prev, mpi)) v->cuts++;
+        goto passthrough;
+    }
 
     // Initialize QNN on first frame. The GPU backend never loads the vendor NPU
     // runtime and therefore also works on devices without an ANVIL model.
@@ -3322,26 +2938,7 @@ static void f_process(struct mp_filter *f)
         }
     }
 
-    if (!p->vk.ready || (!p->gpu && !p->qnn.ready)) {
-        mp_pin_in_write(f->ppins[1], frame);
-        return;
-    }
-
-    // Start HTP async thread on first frame (after QNN init)
-    if (!p->gpu && p->qnn.ready && !p->htp_thread_created) {
-        pthread_mutex_init(&p->htp_mutex, NULL);
-        pthread_cond_init(&p->htp_ready_cond, NULL);
-        pthread_cond_init(&p->htp_start_cond, NULL);
-        p->htp_shutdown = 0;
-        p->htp_has_work = 0;
-        p->htp_result_ready = 0;
-        if (pthread_create(&p->htp_thread, NULL, htp_thread_fn, p) == 0) {
-            p->htp_thread_created = 1;
-            MP_INFO(f, "ANVIL: HTP async thread started (pipeline parallelism)\n");
-        } else {
-            MP_WARN(f, "ANVIL: failed to create HTP thread, using synchronous path\n");
-        }
-    }
+    if (!p->vk.ready || (!p->gpu && !p->qnn.ready)) goto passthrough;
 
     // Get MVs from side data
     const AVMotionVector *mvs = NULL;
@@ -3357,42 +2954,74 @@ static void f_process(struct mp_filter *f)
         }
     }
 
-    if (p->frame_count % 60 == 1) {
-        MP_INFO(f, "ANVIL: frame %d, %dx%d, %d MVs, backend=%s, qnn=%d, async=%d\n",
-                p->frame_count, W, H, n_mvs, p->gpu ? "GPU" : "NPU",
-                p->qnn.ready, p->htp_thread_created);
-    }
-
-    alloc_workspace(p, W, H);
-    if (!n_mvs || mpi->pict_type == AV_PICTURE_TYPE_B || p->prev->pict_type == AV_PICTURE_TYPE_B) {
+    if (mpi->pict_type == AV_PICTURE_TYPE_B || p->prev->pict_type == AV_PICTURE_TYPE_B)
         n_mvs = 0;
-        p->estimated++;
-        fg_motion(p->prev->planes[0], p->prev->stride[0], mpi->planes[0],
-                  mpi->stride[0], W, H, p->flow_x, p->flow_y);
-    }
-    if (p->gpu) {
-        if (compute_interpolated_gpu(p, f, p->prev, mpi, mvs, n_mvs) != 0)
-            goto passthrough;
-        p->stored_curr = frame;
-        p->state = STATE_HAVE_CURR;
-        mp_filter_internal_mark_progress(f);
-        return;
-    }
-    if (p->qnn.input_is_quantized && p->htp_thread_created) {
-        p->pend[p->pend_cur].t_total = get_time_ms();
-        start_interpolation(p, f, p->prev, mpi, mvs, n_mvs);
+    // Encoded motion vectors may change even for identical pixels.
+    if (n_mvs) lsfg_hold_clear(&v->hold);
+    bool reused = !n_mvs && lsfg_hold_get(&v->hold, p->prev, mpi, p->mult - 1, b->out);
+    p->inference_ms = 0;
+    if (reused) {
+        for (int i = 0; i < p->mult - 1; i++)
+            lsfg_timestamp(b->out[i], p->prev, mpi, i + 1, p->mult);
+        v->hits++;
     } else {
-        p->interp = compute_interpolated(p, f, p->prev, mpi, mvs, n_mvs);
+        alloc_workspace(p, W, H);
+        if (!p->gpu && !p->qnn.input_is_quantized &&
+            (!p->nhwc_cached || !p->blend_rgb[0] || !p->blend_rgb[1] || !p->blend_rgb[2])) {
+            MP_WARN(f, "ANVIL: bypass, workspace allocation failed\n");
+            goto passthrough;
+        }
+        // Both backends consume exactly the same 1/4-resolution flow grid.
+        if (n_mvs) {
+            zoh_fill(mvs, n_mvs, p->vk.sm_fx_a_ptr, p->vk.sm_fy_a_ptr, H, W, PA_DS);
+        } else {
+            fg_motion(p->prev->planes[0], p->prev->stride[0], mpi->planes[0],
+                      mpi->stride[0], W, H, p->vk.sm_fx_a_ptr, p->vk.sm_fy_a_ptr, PA_DS);
+        }
+        if (p->gpu) {
+            if (compute_interpolated_gpu(p, f, b, p->prev, mpi) != 0)
+                goto passthrough;
+        } else {
+            struct mp_image *mid = compute_interpolated(p, f, p->prev, mpi, mvs, n_mvs);
+            if (!expand_midpoint(p, b, mid)) {
+                if (p->qnn.ready) MP_WARN(f, "ANVIL: bypass, output allocation failed\n");
+                goto passthrough;
+            }
+        }
+        lsfg_hold_save(&v->hold, p->mult - 1, b->out);
     }
-    p->stored_curr = frame;
-    p->state = STATE_HAVE_INTERP;
-    mp_filter_internal_mark_progress(f);
-    return;
-
+    b->count = p->mult - 1;
+    double elapsed = get_time_ms() - start;
+    if (!p->gpu && lsfg_over_budget(&v->budget, elapsed, p->inference_ms,
+                                     1000.0 * (mpi->pts - p->prev->pts)))
+        MP_INFO(f, "FrameGen: ANVIL x%d NPU over-budget\n", p->mult);
+    v->sum_ms += elapsed;
+    v->peak_ms = fmax(v->peak_ms, elapsed);
+    v->wait_ms += p->inference_ms;
+    if (++v->samples == 24) {
+        MP_INFO(f, "FrameGen: ANVIL x%d timing %.1f %.1f %.1f %s\n", p->mult,
+                v->sum_ms / v->samples, v->peak_ms, v->wait_ms / v->samples,
+                p->gpu ? "GPU" : "NPU");
+        lsfg_reset_timings(v);
+    }
 passthrough:
+    // A failed batch may already have handed off an ordered prefix.
+    if (!b->count)
+        for (int i = 0; i < 3; ++i) mp_image_unrefp(&b->out[i]);
     mp_image_unrefp(&p->prev);
     p->prev = mp_image_new_ref(mpi);
-    mp_pin_in_write(f->ppins[1], frame);
+}
+
+static void f_process(struct mp_filter *f)
+{
+    struct priv *p = f->priv;
+    if (!p->queue.started) {
+        mp_pin_transfer_data(f->ppins[1], f->ppins[0]);
+    } else if (lsfg_pump(&p->queue) && (++p->emitted == 1 || p->emitted % 60 == 0)) {
+        MP_INFO(f, "FrameGen: %s x%d emitted=%d input=%d %s\n",
+                p->lsfg ? "LSFG" : "ANVIL", p->mult, p->emitted,
+                p->queue.emitted_input, p->gpu ? "GPU" : "NPU");
+    }
 }
 
 static void f_reset(struct mp_filter *f)
@@ -3401,51 +3030,15 @@ static void f_reset(struct mp_filter *f)
     lsfg_queue_reset(&p->queue, false);
     p->service.budget = (struct lsfg_budget){0};
     lsfg_reset_timings(&p->service);
-    // Drain any in-flight HTP work before resetting
-    for (int s = 0; s < 2; s++) {
-        if (p->pend[s].active) {
-            struct mp_image *orphan = finish_interpolation(p, f, s);
-            mp_image_unrefp(&orphan);
-        }
-        mp_image_unrefp(&p->pend[s].out);
-    }
     mp_image_unrefp(&p->prev);
-    mp_image_unrefp(&p->interp);
-    mp_frame_unref(&p->stored_curr);
-    clear_outputs(p);
     lsfg_discontinuity(&p->service);
-    p->pend_cur = 0;
-    p->state = STATE_NEED_INPUT;
 }
 
 static void f_destroy(struct mp_filter *f)
 {
     struct priv *p = f->priv;
     lsfg_queue_reset(&p->queue, true);
-    // Drain any in-flight HTP work
-    for (int s = 0; s < 2; s++) {
-        if (p->pend[s].active) {
-            struct mp_image *orphan = finish_interpolation(p, f, s);
-            mp_image_unrefp(&orphan);
-        }
-        mp_image_unrefp(&p->pend[s].out);
-    }
-    // Shut down HTP async thread
-    if (p->htp_thread_created) {
-        pthread_mutex_lock(&p->htp_mutex);
-        p->htp_shutdown = 1;
-        pthread_cond_signal(&p->htp_start_cond);
-        pthread_mutex_unlock(&p->htp_mutex);
-        pthread_join(p->htp_thread, NULL);
-        pthread_mutex_destroy(&p->htp_mutex);
-        pthread_cond_destroy(&p->htp_ready_cond);
-        pthread_cond_destroy(&p->htp_start_cond);
-        p->htp_thread_created = 0;
-    }
     mp_image_unrefp(&p->prev);
-    mp_image_unrefp(&p->interp);
-    mp_frame_unref(&p->stored_curr);
-    clear_outputs(p);
     lsfg_release(&p->service);
     sws_freeContext(p->input_sws);
     free_workspace(p);
@@ -3482,7 +3075,6 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     p->gpu = opts->gpu;
     talloc_free(options);
 
-    p->state = STATE_NEED_INPUT;
 
     // Timing log interval: 30 = log every 30th frame (~1/s, normal use)
     // Change to 1 to log every frame for paper-grade e2e statistics.
@@ -3492,9 +3084,12 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     mp_filter_add_pin(f, MP_PIN_IN, "in");
     mp_filter_add_pin(f, MP_PIN_OUT, "out");
 
-    if (p->lsfg && !lsfg_queue_start(&p->queue, f, lsfg_run_batch))
-        MP_WARN(f, "LSFG %s: unavailable, could not start worker\n",
-                p->gpu ? "Vulkan" : "Tier 2");
+    if (!lsfg_queue_start(&p->queue, f, p->lsfg ? lsfg_run_batch : anvil_run_batch)) {
+        if (p->lsfg)
+            MP_WARN(f, "LSFG %s: unavailable, could not start worker\n", p->gpu ? "Vulkan" : "Tier 2");
+        else
+            MP_WARN(f, "ANVIL: bypass, could not start worker\n");
+    }
 
     MP_INFO(f, "ANVIL VFI: %s x%d\n",
             p->lsfg ? (p->gpu ? "LSFG Vulkan" : "LSFG Tier 2") : p->gpu ? "GPU" : "NPU", p->mult);

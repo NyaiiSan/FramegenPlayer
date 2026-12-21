@@ -122,30 +122,35 @@ class BuildTest(unittest.TestCase):
         keys = {p.get(app + "key") for p in ET.parse(root / "pref_project.xml").getroot()}
         self.assertTrue({"project_version", "project_source"} <= keys)
 
-    def test_frame_generation_hardware_lists_have_selectable_entries(self):
-        root = Path(__file__).resolve().parents[1]
+    def test_generation_matrix_and_video_controls(self):
+        res = Path(__file__).resolve().parents[1] / "app/src/main/res"
         android = "{http://schemas.android.com/apk/res/android}"
         app = "{http://schemas.android.com/apk/res-auto}"
-        pref = ET.parse(root / "app/src/main/res/xml/pref_general.xml").getroot()
-        by_key = {node.get(android + "key"): node for node in pref}
-        for key, entries in {
-            "framegen_hardware": "frame_generation_hardware_entries",
-            **{f"framegen_lsfg_hardware_{m}x": "lsfg_hardware_entries" for m in range(2, 5)},
-        }.items():
-            node = by_key[key]
-            self.assertEqual(node.get(android + "defaultValue"), "npu")
-            # AppCompat's Material dialog loses its single-choice list when a
-            # dialogMessage is supplied alongside it. Keep these lists plain.
-            self.assertIsNone(node.get(android + "dialogMessage"))
-            self.assertIsNone(node.get(app + "dialogMessage"))
-            self.assertIsNone(node.get(app + "useSimpleSummaryProvider"))
-            self.assertEqual(node.get(android + "entries"), f"@array/{entries}")
-            self.assertEqual(node.get(android + "entryValues"), "@array/frame_generation_hardware_values")
-            arrays = ET.parse(root / "app/src/main/res/values/arrays.xml").getroot()
-            labels = arrays.find(f"./string-array[@name='{entries}']")
-            values = arrays.find("./string-array[@name='frame_generation_hardware_values']")
-            self.assertGreaterEqual(len(labels), 2)
-            self.assertEqual(len(labels), len(values))
+
+        def controls(name):
+            return {n.get(android + "key"): n for n in ET.parse(res / "xml" / name).iter()}
+
+        framegen = controls("pref_framegen.xml")
+        self.assertEqual(framegen["hardware_matrix"].get(android + "layout"), "@layout/hardware_matrix")
+        for engine in ("anvil", "lsfg"):
+            self.assertEqual(framegen[f"framegen_{engine}_auto_gpu"].get(android + "defaultValue"), "true")
+        pair = ET.parse(res / "layout/hardware_pair.xml").getroot()
+        self.assertEqual([b.get(android + "text") for b in pair], ["NPU", "GPU"])
+        for flag in ("selectionRequired", "singleSelection"):
+            self.assertEqual(pair.get(app + flag), "true")
+        self.assertEqual(controls("pref_general.xml")["save_position"].get(android + "defaultValue"), "true")
+        self.assertEqual(set(controls("pref_video.xml")) - {None},
+                         {"hardware_decoding", "picture_upscale", "picture_deband"})
+
+    def test_statistics_labels_and_modes_match(self):
+        res = Path(__file__).resolve().parents[1] / "app/src/main/res"
+        for folder in ("values", "values-zh-rCN"):
+            arrays = ET.parse(res / folder / "arrays.xml").getroot()
+            labels = arrays.find("./string-array[@name='playback_stats_entries']")
+            self.assertEqual(len(labels), 5)
+        arrays = ET.parse(res / "values/arrays.xml").getroot()
+        modes = arrays.find("./string-array[@name='stats_values']")
+        self.assertEqual([n.text or "" for n in modes], ["", "native_fps", "video", "timing", "buffer"])
 
 
 if __name__ == "__main__":

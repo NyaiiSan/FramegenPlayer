@@ -42,14 +42,6 @@
             </LinearLayout>
             <com.google.android.material.button.MaterialButton android:id="@+id/statsBtn" style="@style/PlaybackMenuAction"
                 android:text="@string/toggle_stats" app:icon="@drawable/round_info_24"/>
-            <LinearLayout style="@style/PlaybackMenuRow">
-                <com.google.android.material.button.MaterialButton android:id="@+id/statsBtn1" style="@style/PlaybackMenuTile"
-                    android:text="1" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/statsBtn2" style="@style/PlaybackMenuTile"
-                    android:text="2" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/statsBtn3" style="@style/PlaybackMenuTile"
-                    android:text="3" />
-            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

@@ -1,0 +1,41 @@
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <SwitchPreferenceCompat
+        android:key="framegen_lsfg" android:defaultValue="false"
+        android:title="@string/use_lsfg" app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="hardware_matrix" android:selectable="false"
+        android:layout="@layout/hardware_matrix" />
+
+    <PreferenceCategory android:title="@string/auto_gpu_title" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
+            android:key="framegen_anvil_auto_gpu" android:defaultValue="true"
+            android:title="ANVIL" android:summary="@string/anvil_auto_summary"
+            app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat
+            android:key="framegen_lsfg_auto_gpu" android:defaultValue="true"
+            android:title="LSFG 3" android:summary="@string/pref_lsfg_auto_gpu_summary"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/quality_and_display" app:iconSpaceReserved="false">
+        <ListPreference
+            android:key="framegen_lsfg_flow"
+            android:defaultValue="1280"
+            android:title="@string/pref_lsfg_flow_title"
+            android:entries="@array/lsfg_flow_entries"
+            android:entryValues="@array/lsfg_flow_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="framegen_prefer_peak_refresh"
+            android:title="@string/pref_peak_refresh_title"
+            android:summary="@string/pref_peak_refresh_summary"
+            app:iconSpaceReserved="false" />
+
+    </PreferenceCategory>
+</PreferenceScreen>

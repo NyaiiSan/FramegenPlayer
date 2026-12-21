@@ -63,7 +63,6 @@
     <string name="pref_header_ui">Interfície d\'usuari</string>
     <string name="pref_header_gestures">Gestos tàctils</string>
     <string name="pref_header_developer">Desenvolupador</string>
-    <string name="pref_header_advanced">Avançat</string>
 
 	
     <string name="pref_material_you_theming_title">Material You</string>
@@ -112,42 +111,23 @@
     
     <string name="pref_gesture_tap_right_title">Doble toc (dreta)</string>
     
-    <string name="pref_gesture_custom_helptext">Quan configures un gest tàctil com a \"Personalitzat\" el pots vincular a qualsevol ordre editant-lo a input.conf. Els codis són <b>0x10001</b> (esquerra), <b>0x10002</b> (centre), <b>0x10003</b> (dreta).\nPer exemple, pots vincular l\'ordre "Vés endavant/endarrere 6 segons" amb la instrucció:\n\t\t0x10003 no-osd seek 6</string>
 
-    <string name="pref_video_upscale_title">Filtre d\'increment d\'escala</string>
 
-    <string name="pref_video_downscale_title">Filtre de reducció d\'escala</string>
 
-    <string name="pref_video_debanding_title">Filtre d\'homogeneïtzació</string>
-    <string name="pref_video_debanding_summary">Escull el mode del filtre d\'homogeneïtzació del vídeo</string>
 
-    <string name="pref_video_interpolation_title">Interpolació</string>
-    <string name="pref_video_interpolation_message">Redueix les vibracions provocades pel desajustament entre els FPS del vídeo i la freqüència d\'actualització de la pantalla.</string>
     
-    <string name="pref_video_tscale_title">Filtre d\'interpolació temporal</string>
-    <string name="pref_video_tscale_summary">Escull el filtre que s\'usarà per interpolar en l\'eix temporal (fotogrames)</string>
-    <string name="pref_video_tscale_message">Això només funcionarà si prèviament has habilitat la interpolació.</string>
 
-    <string name="pref_video_fastdecode_title">Descodificació de vídeo de baixa qualitat</string>
-    <string name="pref_video_fastdecode_summary">Bescanvia qualitat per rendiment per tal de fer la reproducció més fluïda.\n<b>MINVA MOLT LA QUALITAT</b></string>
 
     <string name="pref_ignore_audio_focus_title">Ignora la focalització de l\'àudio</string>
     <string name="pref_ignore_audio_focus_summary">No pausa la reproducció ni redueix el volum quan d\'altres aplicacions reprodueixen àudio al mateix temps.</string>
 
     <string name="pref_stats_mode_title">Mostra les estadístiques en pantalla</string>
-    <string name="pref_stats_mode_summary">Tria les estadístiques que s\'hi mostraran</string>
 
     <string name="pref_gpu_debug_title">Activa la depuració OpenGL</string>
 
-    <string name="pref_gpu_next_title">Usa gpu-next</string>
-    <string name="pref_gpu_next_summary">Usa aquest nou renderitzador de vídeo basat en libplacebo.</string>
     
 
-    <string name="pref_edit_mpv_conf">Edita mpv.conf</string>
-    <string name="pref_edit_mpv_conf_message">Pots editar directament la configuració de mpv aquí.</string>
 
-    <string name="pref_edit_input_conf">Edita input.conf</string>
-    <string name="pref_edit_input_conf_message">Pots editar input.conf aquí. Això sobretot és útil per a comandaments a distància de TV i teclats.\n\nImportant: mpv-android té algunes tecles predeterminades que no podràs tornar a definir aquí, com per exemple \'j\' per commutar els subtítols.</string>
 
     <!-- Strings used in Settings dialog preferences -->
     <string name="scaler_filter">Funció de filtratge</string>

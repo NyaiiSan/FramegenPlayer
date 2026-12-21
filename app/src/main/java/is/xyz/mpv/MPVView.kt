@@ -159,6 +159,7 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
 
         // apply phone-optimized defaults
         MPVLib.setOptionString("profile", "fast")
+        MPVLib.setOptionString("resume-playback", if (sharedPreferences.getBoolean("save_position", true)) "yes" else "no")
 
         // vo: mpv renders via GLES. ANVIL uses Vulkan compute independently.
         setVo("gpu-next")
@@ -176,19 +177,7 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
         val opts = arrayOf(
                 Property("default_audio_language", "alang"),
                 Property("default_subtitle_language", "slang"),
-
-                // vo-related
-                Property("video_scale", "scale"),
-                Property("video_scale_param1", "scale-param1"),
-                Property("video_scale_param2", "scale-param2"),
-
-                Property("video_downscale", "dscale"),
-                Property("video_downscale_param1", "dscale-param1"),
-                Property("video_downscale_param2", "dscale-param2"),
-
-                Property("video_tscale", "tscale"),
-                Property("video_tscale_param1", "tscale-param1"),
-                Property("video_tscale_param2", "tscale-param2")
+                Property("picture_upscale", "scale")
         )
 
         for ((preferenceName, mpvOption) in opts) {
@@ -197,27 +186,15 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
                 MPVLib.setOptionString(mpvOption, preference)
         }
 
-        val debandMode = sharedPreferences.getString("video_debanding", "")
-        if (debandMode == "gradfun") {
-            // lower the default radius (16) to improve performance
-            MPVLib.setOptionString("vf", "gradfun=radius=12")
-        } else if (debandMode == "gpu") {
+        val oldDeband = sharedPreferences.getString("video_debanding", "") == "gpu"
+        if (sharedPreferences.getBoolean("picture_deband", oldDeband))
             MPVLib.setOptionString("deband", "yes")
-        }
-
-        val vidsync = sharedPreferences.getString("video_sync", resources.getString(R.string.pref_video_interpolation_sync_default))
-        MPVLib.setOptionString("video-sync", vidsync!!)
-
-        if (sharedPreferences.getBoolean("video_interpolation", false))
-            MPVLib.setOptionString("interpolation", "yes")
+        // FrameGen owns interpolation. Avoid layering temporal blending over its output.
+        MPVLib.setOptionString("video-sync", "audio")
+        MPVLib.setOptionString("interpolation", "no")
 
         if (sharedPreferences.getBoolean("gpudebug", false))
             MPVLib.setOptionString("gpu-debug", "yes")
-
-        if (sharedPreferences.getBoolean("video_fastdecode", false)) {
-            MPVLib.setOptionString("vd-lavc-fast", "yes")
-            MPVLib.setOptionString("vd-lavc-skiploopfilter", "nonkey")
-        }
 
         MPVLib.setOptionString("gpu-context", "android")
         MPVLib.setOptionString("opengl-es", "yes")

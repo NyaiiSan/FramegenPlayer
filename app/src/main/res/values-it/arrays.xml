@@ -23,19 +23,7 @@
         <item>Dispositivo</item>
     </string-array>
 
-    <string-array name="deband_entries">
-        <item>Disattivato</item>
-        <item>CPU</item>
-        <item>GPU</item>
-    </string-array>
 
-    <string-array name="stats_entries">
-        <item>Nessuna</item>
-        <item>Contatore FPS</item>
-        <item>stats.lua: Generale</item>
-        <item>stats.lua: Timings</item>
-        <item>stats.lua: Cache</item>
-    </string-array>
 
     <string-array name="gestures_entries">
         <item>Nessuno</item>

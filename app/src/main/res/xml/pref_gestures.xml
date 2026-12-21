@@ -75,9 +75,4 @@
         app:iconSpaceReserved="false"
         android:summary="@string/pref_hold_rate_help" />
 
-    <Preference
-        app:iconSpaceReserved="false"
-        android:summary="@string/pref_gesture_custom_helptext"
-        android:title="" />
-
 </PreferenceScreen>

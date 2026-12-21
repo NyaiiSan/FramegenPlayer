@@ -3,10 +3,10 @@
 
     <ListPreference
         android:defaultValue=""
-        android:entries="@array/stats_entries"
+        android:entries="@array/playback_stats_entries"
         android:entryValues="@array/stats_values"
         android:key="stats_mode"
-        android:summary="@string/pref_stats_mode_summary"
+        app:useSimpleSummaryProvider="true"
         android:title="@string/pref_stats_mode_title"
         app:iconSpaceReserved="false" />
 

@@ -5,23 +5,43 @@ import org.junit.Test
 
 class FrameGenHardwareTest {
     @Test fun gpuFallbackIsBoundToTheTestedMultiplier() {
-        val trial = LsfgGpuTrial()
+        val trial = GpuTrial()
         val both = LsfgModel(3)
-        assertEquals(false, trial.start(3, both, false))
-        for (model in 0..2) assertEquals(false, trial.start(3, LsfgModel(model), true))
-        assertEquals(true, trial.start(3, both, true))
-        assertEquals(false, trial.finish(2, true))
-        assertEquals(true, trial.finish(3, false))
-        assertEquals(false, trial.start(3, both, true))
-        assertEquals(true, trial.start(4, both, true))
+        assertEquals(false, trial.start(3, FrameGenBackend.LSFG_NPU, both, false))
+        for (model in 0..2) assertEquals(false, trial.start(3, FrameGenBackend.LSFG_NPU, LsfgModel(model), true))
+        assertEquals(true, trial.start(3, FrameGenBackend.LSFG_NPU, both, true))
+        assertEquals(false, trial.finish(true, 2, true))
+        assertEquals(true, trial.finish(true, 3, false))
+        assertEquals(false, trial.start(3, FrameGenBackend.LSFG_NPU, both, true))
+        assertEquals(true, trial.start(4, FrameGenBackend.LSFG_NPU, both, true))
         trial.cancel()
-        assertEquals(false, trial.finish(4, true))
+        assertEquals(false, trial.finish(true, 4, true))
         trial.reset()
-        assertEquals(true, trial.start(3, both, true))
-        assertEquals(true, trial.finish(3, true))
-        assertEquals(false, trial.finish(3, true))
+        assertEquals(true, trial.start(3, FrameGenBackend.LSFG_NPU, both, true))
+        assertEquals(true, trial.finish(true, 3, true))
+        assertEquals(false, trial.finish(true, 3, true))
         assertEquals(listOf("framegen_lsfg_hardware_2x", "framegen_lsfg_hardware_3x",
-            "framegen_lsfg_hardware_4x"), (2..4).map(FrameGen::lsfgKey))
+            "framegen_lsfg_hardware_4x"), (2..4).map { FrameGen.hardwareKey(true, it) })
+    }
+
+    @Test fun anvilTrialsDoNotNeedADllOrChangeLsfgPreferences() {
+        val trial = GpuTrial()
+        val absent = LsfgModel(0)
+        val npu = FrameGenBackend.ANVIL_NPU
+        assertEquals(false, trial.start(3, npu, absent, false))
+        assertEquals(true, trial.start(3, npu, absent, true))
+        assertEquals(false, trial.finish(true, 3, true))
+        assertEquals(false, trial.finish(false, 2, true))
+        assertEquals(true, trial.finish(false, 3, false))
+        assertEquals(false, trial.start(3, npu, absent, true))
+        assertEquals(true, trial.start(3, FrameGenBackend.LSFG_NPU, LsfgModel(3), true))
+        trial.cancel()
+        assertEquals(true, trial.start(4, npu, absent, true))
+        assertEquals(true, trial.finish(false, 4, true))
+        assertEquals("framegen_hardware_4x", FrameGen.hardwareKey(false, 4))
+        assertEquals(6, listOf(true, false).flatMap { engine ->
+            (2..4).map { FrameGen.hardwareKey(engine, it) }
+        }.distinct().size)
     }
 
     @Test fun defaultsToNpuAndParsesPersistedGpuChoice() {

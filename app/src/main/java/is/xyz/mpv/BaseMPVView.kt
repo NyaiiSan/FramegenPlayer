@@ -17,9 +17,12 @@ abstract class BaseMPVView(context: Context, attrs: AttributeSet) : SurfaceView(
     fun initialize(configDir: String, cacheDir: String) {
         MPVLib.create(context)
 
-        /* set normal options (user-supplied config can override) */
-        MPVLib.setOptionString("config", "yes")
-        MPVLib.setOptionString("config-dir", configDir)
+        // Keep previously configured key bindings, but prevent an old mpv.conf
+        // from overriding the decoder, video filters and renderer behind the UI.
+        MPVLib.setOptionString("config", "no")
+        MPVLib.setOptionString("watch-later-dir", "$configDir/watch_later")
+        val input = java.io.File(configDir, "input.conf")
+        if (input.isFile) MPVLib.setOptionString("input-conf", input.absolutePath)
         for (opt in arrayOf("gpu-shader-cache-dir", "icc-cache-dir"))
             MPVLib.setOptionString(opt, cacheDir)
         initOptions()

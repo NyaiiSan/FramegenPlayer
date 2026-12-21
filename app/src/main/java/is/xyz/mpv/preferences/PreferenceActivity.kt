@@ -15,8 +15,10 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
 import androidx.preference.ListPreference
+import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.color.DynamicColors
 import `is`.xyz.mpv.FrameGen
+import `is`.xyz.mpv.PlaybackStats
 import `is`.xyz.mpv.R
 
 class PreferenceActivity : AppCompatActivity(),
@@ -137,51 +139,41 @@ class PreferenceActivity : AppCompatActivity(),
 
     class GeneralPreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            FrameGen.migrateLsfgHardware(requireContext())
             setPreferencesFromResource(R.xml.pref_general, rootKey)
             // hide Material You on Android 11 or lower
             preferenceManager.findPreference<Preference>("material_you_theming")?.isVisible =
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-            refreshFrameGenSummaries()
+        }
+    }
+
+    class FrameGenPreference : PreferenceFragmentCompat() {
+        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            setPreferencesFromResource(R.xml.pref_framegen, rootKey)
         }
 
         override fun onResume() {
             super.onResume()
-            refreshFrameGenSummaries()
-        }
-
-        private fun refreshFrameGenSummaries() {
-            val values = resources.getStringArray(R.array.frame_generation_hardware_values)
             val model = FrameGen.model(requireContext())
-            findPreference<Preference>(FrameGen.LSFG_AUTO_GPU)?.isEnabled = !model.gpuOnly && !model.npuOnly
-            for (key in listOf(FrameGen.HARDWARE) + (2..4).map(FrameGen::lsfgKey)) {
-                val pref = findPreference<ListPreference>(key) ?: continue
-                val lsfg = key != FrameGen.HARDWARE
-                if (lsfg) {
-                    pref.isEnabled = !model.gpuOnly && !model.npuOnly
-                    if (!pref.isEnabled) {
-                        val hardware = if (model.gpuOnly) "GPU" else "NPU"
-                        pref.summary = "本机仅 $hardware 通过导入检查 · 已保留原硬件偏好"
-                        continue
-                    }
-                }
-                val entries = resources.getStringArray(if (lsfg) R.array.lsfg_hardware_entries
-                    else R.array.frame_generation_hardware_entries)
-                val label: (String?) -> CharSequence = { value ->
-                    entries.getOrElse(values.indexOf(value)) { entries.first() }
-                }
-                pref.summary = label(pref.value)
-                pref.setOnPreferenceChangeListener { _, newValue ->
-                    pref.summary = label(newValue as? String)
-                    true
-                }
+            val enabled = findPreference<SwitchPreferenceCompat>(FrameGen.LSFG)!!
+            enabled.isEnabled = model.usable
+            enabled.summary = when {
+                !model.usable -> getString(R.string.import_lsfg_first)
+                model.gpuOnly || model.npuOnly -> getString(R.string.lsfg_only,
+                    if (model.gpuOnly) "GPU" else "NPU")
+                else -> getString(R.string.use_lsfg_summary)
             }
+            findPreference<Preference>(FrameGen.LSFG_AUTO_GPU)?.isEnabled = model.bits and 3 == 3
         }
     }
 
     class VideoPreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+            if (!prefs.contains("picture_deband")) prefs.edit()
+                .putBoolean("picture_deband", prefs.getString("video_debanding", "") == "gpu").apply()
             setPreferencesFromResource(R.xml.pref_video, rootKey)
+            findPreference<ListPreference>("picture_upscale")?.summaryProvider =
+                Preference.SummaryProvider<ListPreference> { getString(R.string.upscale_summary, it.entry) }
         }
     }
 
@@ -199,6 +191,17 @@ class PreferenceActivity : AppCompatActivity(),
     class GesturePreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.pref_gestures, rootKey)
+            // The legacy editor is gone. Only offer Custom for installed bindings.
+            if (!java.io.File(requireContext().filesDir, "input.conf").isFile) {
+                for (side in listOf("left", "center", "right")) {
+                    val pref = findPreference<ListPreference>("gesture_tap_$side") ?: continue
+                    val custom = pref.findIndexOfValue("custom")
+                    if (custom < 0) continue
+                    pref.entries = pref.entries.filterIndexed { i, _ -> i != custom }.toTypedArray()
+                    pref.entryValues = pref.entryValues.filterIndexed { i, _ -> i != custom }.toTypedArray()
+                    if (pref.value == "custom") pref.value = if (side == "center") "playpause" else "seek"
+                }
+            }
             val packageManager = requireContext().packageManager
             if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
                 for (i in 0 until preferenceScreen.preferenceCount)
@@ -209,13 +212,11 @@ class PreferenceActivity : AppCompatActivity(),
 
     class DeveloperPreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext())
+            val old = prefs.getString("stats_mode", "")
+            val mode = PlaybackStats.from(old)
+            if (old != mode.key) prefs.edit().putString("stats_mode", mode.key).apply()
             setPreferencesFromResource(R.xml.pref_developer, rootKey)
-        }
-    }
-
-    class AdvancePreference : PreferenceFragmentCompat() {
-        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-            setPreferencesFromResource(R.xml.pref_advanced, rootKey)
         }
     }
 }

@@ -124,6 +124,18 @@ class PlaybackToolsTest {
         assertEquals(TapSeries.Action(PropertyChange.Custom, -1), taps.tap(-1, 2400, PropertyChange.Custom))
     }
 
+    @Test fun statisticsMigrateAndCompactWithoutInventingPresentationData() {
+        assertEquals(PlaybackStats.VIDEO, PlaybackStats.from("lua1"))
+        assertEquals(PlaybackStats.TIMING, PlaybackStats.from("lua2"))
+        assertEquals(PlaybackStats.BUFFER, PlaybackStats.from("lua3"))
+        assertEquals(PlaybackStats.OFF, PlaybackStats.from("luaX"))
+        for (mode in PlaybackStats.entries) assertEquals(mode, PlaybackStats.from(mode.key))
+        val meter = FrameMeter()
+        meter.sample("0 0 0 1", 0)
+        assertEquals("解码 24   呈现 70 FPS", meter.sample("24 72 70 1", 1000, true))
+        assertEquals("解码 24   提交 72 FPS", meter.sample("48 144 70 0", 2000, true))
+    }
+
     @Test fun countersUseElapsedTimeAndLabelFallback() {
         val meter = FrameMeter()
         assertEquals("帧率采样中…", meter.sample("0 0 0 1", 10))

@@ -1,27 +1,29 @@
 package `is`.xyz.mpv
 
 /** A failed GPU trial may not overwrite preferences or start a retry loop. */
-internal class LsfgGpuTrial {
-    private var pending = 0
-    private val failed = mutableSetOf<Int>()
+internal class GpuTrial {
+    private data class Choice(val lsfg: Boolean, val mult: Int)
+    private var pending: Choice? = null
+    private val failed = mutableSetOf<Choice>()
 
-    fun start(mult: Int, model: LsfgModel, enabled: Boolean): Boolean {
-        if (!enabled || mult !in 2..4 || pending != 0 || mult in failed ||
-            !model.usable || model.npuOnly || model.gpuOnly) return false
-        pending = mult
+    fun start(mult: Int, backend: FrameGenBackend, model: LsfgModel, enabled: Boolean): Boolean {
+        val choice = Choice(backend.lsfg, mult)
+        if (!enabled || backend.gpu || mult !in 2..4 || pending != null || choice in failed) return false
+        if (backend.lsfg && (!model.usable || model.npuOnly || model.gpuOnly)) return false
+        pending = choice
         return true
     }
 
-    fun applies(mult: Int) = pending != 0 && pending == mult
+    fun applies(lsfg: Boolean, mult: Int) = pending == Choice(lsfg, mult)
 
-    fun finish(mult: Int, success: Boolean): Boolean {
-        if (!applies(mult)) return false
-        pending = 0
-        if (!success) failed.add(mult)
+    fun finish(lsfg: Boolean, mult: Int, success: Boolean): Boolean {
+        if (!applies(lsfg, mult)) return false
+        if (!success) failed.add(Choice(lsfg, mult))
+        cancel()
         return true
     }
 
-    fun cancel() { pending = 0 }
+    fun cancel() { pending = null }
     fun reset() {
         cancel()
         failed.clear()

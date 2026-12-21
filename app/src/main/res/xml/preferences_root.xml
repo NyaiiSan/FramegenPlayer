@@ -2,6 +2,11 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <Preference
+        app:fragment="is.xyz.mpv.preferences.PreferenceActivity$FrameGenPreference"
+        app:icon="@drawable/fg_motion"
+        app:summary="@string/fg_settings_summary"
+        app:title="@string/fg_settings" />
+    <Preference
         app:fragment="is.xyz.mpv.preferences.PreferenceActivity$GeneralPreference"
         app:icon="@drawable/round_palette_24"
         app:summary="@string/pref_header_general_summary"
@@ -26,12 +31,6 @@
         app:icon="@drawable/round_code_24"
         app:summary="@string/pref_header_developer_summary"
         app:title="@string/pref_header_developer" />
-    <Preference
-        app:fragment="is.xyz.mpv.preferences.PreferenceActivity$AdvancePreference"
-        app:icon="@drawable/round_settings_24"
-        app:summary="@string/pref_header_advanced_summary"
-        app:title="@string/pref_header_advanced" />
-
     <Preference
         app:icon="@drawable/round_info_24"
         app:fragment="is.xyz.mpv.preferences.PreferenceActivity$ProjectPreference"

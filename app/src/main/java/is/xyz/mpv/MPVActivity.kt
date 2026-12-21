@@ -167,13 +167,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     /* Settings */
-    private var statsFPS = false
-    private var statsLuaMode = 0 // ==0 disabled, >0 page number
+    private var statsMode = PlaybackStats.OFF
 
     private var backgroundPlayMode = ""
     private var noUIPauseMode = ""
 
-    private var shouldSavePosition = false
+    private var shouldSavePosition = true
 
     private lateinit var portrait: PortraitPanel
     private val portraitMode get() = binding.portraitPanel.root.isVisible
@@ -219,14 +218,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             portraitPanel.decoder.setOnClickListener { pickDecoder() }
             portraitPanel.manage.setOnClickListener { openPlaylistMenu(pauseForDialog()) }
             queueBtn.setOnClickListener { openPlaylistMenu(pauseForDialog()) }
-            fpsBtn.setOnClickListener {
-                statsFPS = !statsFPS
-                val prefs = getDefaultSharedPreferences(this@MPVActivity)
-                if (!prefs.getString("stats_mode", "").orEmpty().startsWith("lua")) {
-                    prefs.edit().putString("stats_mode", if (statsFPS) "native_fps" else "").apply()
-                }
-                restartStats()
-            }
+            fpsBtn.setOnClickListener { toggleStats() }
             prevBtn.setOnClickListener { playlistPrev() }
             nextBtn.setOnClickListener { playlistNext() }
             cycleAudioBtn.setOnClickListener { cycleAudio() }
@@ -344,7 +336,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             binding.playbackSeekbar.progressTintList = ColorStateList.valueOf(accent)
             binding.playbackSeekbar.thumbTintList = ColorStateList.valueOf(accent)
             binding.toggleVfiBtn.setTextColor(accent)
-            binding.statsTextView.setTextColor(accent)
             binding.playBtn.backgroundTintList = ColorStateList.valueOf(accent)
         }
 
@@ -586,15 +577,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         gestures.syncSettings(prefs, resources)
         player.preferPeakRefresh = prefs.getBoolean(PlaybackRefresh.PREFER_PEAK, false)
 
-        val statsMode = prefs.getString("stats_mode", "") ?: ""
-        this.statsFPS = statsMode == "native_fps"
-        this.statsLuaMode = if (statsMode.startsWith("lua"))
-            statsMode.removePrefix("lua").toInt()
-        else
-            0
+        statsMode = PlaybackStats.from(prefs.getString("stats_mode", ""))
         this.backgroundPlayMode = getString("background_play", R.string.pref_background_play_default)
         this.noUIPauseMode = getString("no_ui_pause", R.string.pref_no_ui_pause_default)
-        this.shouldSavePosition = prefs.getBoolean("save_position", false)
+        this.shouldSavePosition = prefs.getBoolean("save_position", true)
         this.controlsAtBottom = prefs.getBoolean("bottom_controls", true)
         this.showMediaTitle = prefs.getBoolean("display_media_title", true)
         this.useTimeRemaining = prefs.getBoolean("use_time_remaining", false)
@@ -800,32 +786,77 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private val meter = FrameMeter()
+    private fun toggleStats() {
+        val prefs = getDefaultSharedPreferences(this)
+        val edit = prefs.edit()
+        statsMode = if (statsMode != PlaybackStats.OFF) {
+            edit.putString("last_stats_mode", statsMode.key)
+            PlaybackStats.OFF
+        } else {
+            PlaybackStats.from(prefs.getString("last_stats_mode", null))
+                .takeUnless { it == PlaybackStats.OFF } ?: PlaybackStats.FPS
+        }
+        edit.putString("stats_mode", statsMode.key).apply()
+        restartStats()
+    }
+
     private val statsTick = object : Runnable {
         override fun run() {
-            if (!statsFPS || activityIsStopped || isFinishing || isDestroyed) return
-            val data = MPVLib.getPropertyString("framegen-stats")
+            if (statsMode == PlaybackStats.OFF || activityIsStopped || isFinishing || isDestroyed) return
+            val compact = portraitMode
+            val fps = meter.sample(MPVLib.getPropertyString("framegen-stats"),
+                SystemClock.elapsedRealtime(), compact)
             val drops = MPVLib.getPropertyInt("frame-drop-count") ?: 0
             val target = player.targetFps.roundToInt()
-            val info = listOfNotNull(
-                decoderLabel(),
-                if (activeMult > 1) "${engineLabel()} ×$activeMult" else "原帧率",
-                if (target > 0) "目标 $target fps" else null,
-            ).joinToString("   ")
-            binding.statsTextView.text = listOfNotNull(
-                meter.sample(data, SystemClock.elapsedRealtime()),
-                info, lsfgTiming, player.refreshDetails(), meter.drops(drops),
-            ).joinToString("\n")
+            val engine = if (activeMult > 1) "${engineLabel()} ×$activeMult" else "原帧率"
+            val info = if (target > 0) "$engine   目标 $target FPS" else engine
+            val text = when (statsMode) {
+                PlaybackStats.FPS -> if (compact) "$fps   丢帧 $drops\n$info"
+                    else "$fps\n${decoderLabel()}   $info\n${meter.drops(drops)}"
+                PlaybackStats.VIDEO -> {
+                    val width = MPVLib.getPropertyInt("video-params/w")
+                    val height = MPVLib.getPropertyInt("video-params/h")
+                    val size = if (width != null && height != null) "$width×$height" else ""
+                    val codec = MPVLib.getPropertyString("video-format").orEmpty()
+                    listOfNotNull("$size   $codec   ${decoderLabel()}", fps,
+                        if (compact) null else player.refreshDetails()).joinToString("\n")
+                }
+                PlaybackStats.TIMING -> {
+                    val timing = generationTiming ?: if (activeMult > 1) "补帧耗时采样中…" else "未启用补帧"
+                    if (compact) "$info\n${timing.substringBefore('\n')}"
+                    else listOfNotNull(info, fps, timing, player.refreshDetails()).joinToString("\n")
+                }
+                PlaybackStats.BUFFER -> {
+                    val seconds = MPVLib.getPropertyDouble("demuxer-cache-duration")
+                    val bytes = MPVLib.getPropertyDouble("demuxer-cache-state/total-bytes")
+                    val duration = seconds?.takeIf { it.isFinite() && it >= 0 }?.let { "%.1f 秒".format(it) }
+                    val size = bytes?.takeIf { it.isFinite() && it > 0 }?.let {
+                        android.text.format.Formatter.formatFileSize(this@MPVActivity, it.toLong())
+                    }
+                    val buffer = listOfNotNull(duration, size).joinToString("   ").ifEmpty { "暂无数据" }
+                    "缓存 $buffer\n$fps"
+                }
+                PlaybackStats.OFF -> return
+            }
+            (if (compact) binding.portraitPanel.stats else binding.statsTextView).text = text
             fadeHandler.postDelayed(this, 1000)
         }
+    }
+
+    private fun placeStats() {
+        val visible = statsMode != PlaybackStats.OFF && !isInPictureInPictureMode
+        binding.portraitPanel.stats.isVisible = visible && portraitMode
+        binding.statsTextView.isVisible = visible && !portraitMode
     }
 
     private fun restartStats() {
         fadeHandler.removeCallbacks(statsTick)
         meter.reset()
-        binding.statsTextView.isVisible = statsFPS
-        binding.fpsBtn.isSelected = statsFPS
-        binding.fpsBtn.alpha = if (statsFPS) 1f else 0.72f
-        if (statsFPS) fadeHandler.post(statsTick)
+        placeStats()
+        val enabled = statsMode != PlaybackStats.OFF
+        binding.fpsBtn.isSelected = enabled
+        binding.fpsBtn.alpha = if (enabled) 1f else 0.72f
+        if (enabled && !activityIsStopped) fadeHandler.post(statsTick)
     }
 
     private fun controlsShouldBeVisible(): Boolean {
@@ -1112,6 +1143,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val compact = !wide && !pip
         if (portraitMode != compact) gestures.cancel()
         binding.portraitPanel.root.isVisible = compact
+        placeStats()
         binding.controlsButtonGroup.isVisible = !compact
         binding.fullTitleTextView.isVisible = !compact && !useAudioUI && showMediaTitle
         binding.rotateBtn.isVisible = rotatable && !pip && !isInMultiWindowMode
@@ -1441,11 +1473,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var anvilInstalled = false
     private var anvilFailed = false
     private var lsfgFailed = false
-    private val gpuTrial = LsfgGpuTrial()
+    private val gpuTrial = GpuTrial()
     private var activeMult = 1
     private var activeBackend: FrameGenBackend? = null
     private var activeFlowWidth = 0
-    private var lsfgTiming: String? = null
+    private var generationTiming: String? = null
     private val activeLsfg get() = activeBackend?.lsfg == true
     private val activeGpu get() = activeBackend?.gpu == true
     private var failedMode: FrameGenBackend? = null
@@ -1466,19 +1498,27 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 !text.contains("LSFG Tier 2: unavailable") && !text.contains("LSFG Vulkan: unavailable")) return
             eventUiHandler.post {
                 if (isDestroyed || isFinishing || activeMult == 1) return@post
+                val backend = activeBackend ?: return@post
+                val engine = if (backend.lsfg) "LSFG" else "ANVIL"
+                val hardware = if (backend.gpu) "GPU" else "NPU"
                 when {
-                    activeBackend == FrameGenBackend.LSFG_NPU &&
-                        text.trim().endsWith("FrameGen: LSFG x$activeMult NPU over-budget") -> {
+                    !activeGpu && text.trim().endsWith("FrameGen: $engine x$activeMult NPU over-budget") -> {
                         val prefs = getDefaultSharedPreferences(this@MPVActivity)
                         if (!pendingFileReset && !player.playbackPaused && holdSpeed == null &&
                             player.playbackSpeed == 1.0 && FrameGen.multiplier(this@MPVActivity) == activeMult &&
-                            gpuTrial.start(activeMult, FrameGen.model(this@MPVActivity),
-                                prefs.getBoolean(FrameGen.LSFG_AUTO_GPU, true))) updateVfi()
+                            gpuTrial.start(activeMult, backend, FrameGen.model(this@MPVActivity),
+                                prefs.getBoolean(FrameGen.autoKey(activeLsfg), true))) updateVfi()
+                    }
+                    !activeLsfg && text.contains("FrameGen: ANVIL x$activeMult timing ") -> {
+                        val times = text.substringAfter(" timing ").trim().split(' ')
+                        if (times.size == 4 && times[3] == hardware)
+                            generationTiming = "每组平均 ${times[0]} ms  峰值 ${times[1]} ms" +
+                                if (activeGpu) "" else "  推理 ${times[2]} ms"
                     }
                     activeLsfg && text.contains("FrameGen: LSFG x$activeMult timing ") -> {
                         val timings = text.substringAfter(" timing ").trim().split(' ')
                         if (timings.size >= 8 && timings[7] != (if (activeGpu) "GPU" else "NPU")) return@post
-                        if (timings.size >= 2) lsfgTiming = buildString {
+                        if (timings.size >= 2) generationTiming = buildString {
                             append("每组补帧 平均 ${timings[0]} ms   峰值 ${timings[1]} ms")
                             if (timings.size >= 6) {
                                 append("\n输入 ${timings[2]}   等待 ${timings[3]}   输出 ${timings[4]} ms")
@@ -1494,7 +1534,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                         updateVfi()
                     }
                     activeLsfg && text.contains(if (activeGpu) "LSFG Vulkan: unavailable" else "LSFG Tier 2: unavailable") -> {
-                        if (activeGpu && gpuTrial.finish(activeMult, false)) {
+                        if (activeGpu && gpuTrial.finish(true, activeMult, false)) {
                             updateVfi()
                             showToast("GPU 补帧启动失败，已保留 NPU 偏好")
                             return@post
@@ -1505,18 +1545,29 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                         showToast(reason + if (activeMult > 1) "，已切换至 ANVIL" else "，已恢复原帧率")
                     }
                     !activeLsfg && text.contains("ANVIL: bypass") -> {
+                        if (activeGpu && gpuTrial.finish(false, activeMult, false)) {
+                            updateVfi()
+                            showToast("ANVIL GPU 补帧启动失败，已保留 NPU 偏好")
+                            return@post
+                        }
                         val gpu = activeGpu
                         anvilFailed = true
                         updateVfi()
                         showToast(if (gpu) "GPU 补帧不可用，已恢复原帧率"
                             else "NPU 补帧不可用，已恢复原帧率")
                     }
-                    text.contains("FrameGen: ${if (activeLsfg) "LSFG" else "ANVIL"} x$activeMult emitted=") -> {
-                        if (activeBackend == FrameGenBackend.LSFG_GPU && text.trim().endsWith(" GPU") &&
-                            gpuTrial.finish(activeMult, true)) {
-                            getDefaultSharedPreferences(this@MPVActivity).edit()
-                                .putString(FrameGen.lsfgKey(activeMult), FrameGenHardware.GPU.value).apply()
-                            showToast("NPU 持续超时，已将 LSFG ${activeMult}× 全局设置为 GPU")
+                    text.contains("FrameGen: $engine x$activeMult emitted=") && text.trim().endsWith(" $hardware") -> {
+                        if (activeGpu && gpuTrial.finish(activeLsfg, activeMult, true)) {
+                            val prefs = getDefaultSharedPreferences(this@MPVActivity)
+                            if (!pendingFileReset && FrameGen.multiplier(this@MPVActivity) == activeMult &&
+                                prefs.getBoolean(FrameGen.autoKey(activeLsfg), true)) {
+                                prefs.edit().putString(FrameGen.hardwareKey(activeLsfg, activeMult),
+                                    FrameGenHardware.GPU.value).apply()
+                                showToast("NPU 持续超时，已将 $engine ${activeMult}× 全局设置为 GPU")
+                            } else {
+                                updateVfi()
+                                return@post
+                            }
                         }
                         generating = true
                         renderVfi()
@@ -1532,13 +1583,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
         val prefs = getDefaultSharedPreferences(this)
         val requested = FrameGen.multiplier(this)
-        val lsfgHardware = if (gpuTrial.applies(requested)) FrameGenHardware.GPU else FrameGen.lsfgHardware(this)
+        val lsfgHardware = if (gpuTrial.applies(true, requested)) FrameGenHardware.GPU else FrameGen.lsfgHardware(this)
         if (seenLsfgHardware != lsfgHardware) {
             seenLsfgHardware = lsfgHardware
             lsfgFailed = false
         }
         val backend = FrameGenRouting.select(
-            FrameGen.hardware(this), lsfgHardware,
+            if (gpuTrial.applies(false, requested)) FrameGenHardware.GPU else FrameGen.hardware(this, requested),
+            lsfgHardware,
             prefs.getBoolean(FrameGen.LSFG, false), FrameGen.model(this).usable, lsfgFailed,
         )
         val lsfg = backend.lsfg
@@ -1575,7 +1627,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
-        if (!gpuTrial.applies(mult) || backend != FrameGenBackend.LSFG_GPU) gpuTrial.cancel()
+        if (backend?.gpu != true || !gpuTrial.applies(backend.lsfg, mult)) gpuTrial.cancel()
         val flowWidth = if (backend?.lsfg == true) FrameGen.flowWidth(this) else 0
         if (mult != activeMult || backend != activeBackend || flowWidth != activeFlowWidth) {
             meter.reset()
@@ -1583,7 +1635,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             activeMult = mult
             activeBackend = backend
             activeFlowWidth = flowWidth
-            lsfgTiming = null
+            generationTiming = null
             generating = false
             if (backend != null) MPVLib.command(arrayOf("vf", "add", backend.filter(mult, flowWidth)))
         }
@@ -1636,7 +1688,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 it == 1 -> "关闭补帧"
                 getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false) &&
                     FrameGen.model(this).usable -> "$it× · ${FrameGen.lsfgHardware(this, it).name}"
-                else -> "$it 倍补帧"
+                else -> "$it× · ${FrameGen.hardware(this, it).name}"
             }
             if (fps <= 0) label else if (it == 1) "$label     原始 ${fps.roundToInt()} 帧/秒"
             else "$label     目标 ${(fps * it).roundToInt()} 帧/秒"
@@ -1836,7 +1888,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                     MPVLib.command(arrayOf("sub-seek", "1")); true
                 },
                 MenuItem(R.id.statsBtn) {
-                    MPVLib.command(arrayOf("script-binding", "stats/display-stats-toggle")); true
+                    toggleStats(); true
                 },
                 MenuItem(R.id.aspectBtn) {
                     val ratios = resources.getStringArray(R.array.aspect_ratios)
@@ -1856,13 +1908,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                     }; false
                 },
         )
-
-        val statsButtons = arrayOf(R.id.statsBtn1, R.id.statsBtn2, R.id.statsBtn3)
-        for (i in 1..3) {
-            buttons.add(MenuItem(statsButtons[i-1]) {
-                MPVLib.command(arrayOf("script-binding", "stats/display-page-$i")); true
-            })
-        }
 
         // contrast, brightness and others get a -100 to 100 slider
         val basicIds = arrayOf(R.id.contrastBtn, R.id.brightnessBtn, R.id.gammaBtn, R.id.saturationBtn)
@@ -2359,10 +2404,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 MPVLib.command(c)
             // The external intent's start position and subtitles are file-specific.
             onloadCommands.clear()
-            if (this.statsLuaMode > 0 && !playbackHasStarted) {
-                MPVLib.command(arrayOf("script-binding", "stats/display-page-${this.statsLuaMode}-toggle"))
-            }
-
             playbackHasStarted = true
         }
 

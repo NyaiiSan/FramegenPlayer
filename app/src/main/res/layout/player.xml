@@ -84,10 +84,13 @@
             android:layout_gravity="center" android:textSize="18sp" android:gravity="center"/>
         <FrameLayout android:id="@+id/cornerOverlays"
             android:layout_width="match_parent" android:layout_height="wrap_content">
-            <TextView android:id="@+id/statsTextView" style="@style/PlayerOverlay"
-                android:singleLine="false" android:ellipsize="none" android:maxLines="10"
-                android:layout_marginStart="16dp" android:layout_marginTop="66dp"
-                android:fontFamily="monospace" android:textSize="13sp"/>
+            <TextView android:id="@+id/statsTextView"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:visibility="gone" android:textColor="@android:color/white"
+                android:shadowColor="#FF000000" android:shadowRadius="4" android:shadowDy="1"
+                android:layout_marginHorizontal="16dp" android:layout_marginTop="64dp"
+                android:lineSpacingExtra="2dp" android:maxLines="7"
+                android:fontFamily="sans-serif-medium" android:textSize="13sp"/>
             <ImageButton android:id="@+id/unlockBtn" style="@style/PlayerIcon"
                 android:contentDescription="解锁" app:srcCompat="@drawable/ic_lock_open_24dp"
                 android:layout_gravity="top|end" android:layout_margin="18dp"

@@ -37,7 +37,14 @@ int main(void)
         }
     }
     assert(!fg_cut(a, W, b, W, W, H));
-    fg_motion(a, W, b, W, W, H, fx, fy);
+    fg_motion(a, W, b, W, W, H, fx, fy, 1);
+    float gx[W*H/16], gy[W*H/16];
+    fg_motion(a, W, b, W, W, H, gx, gy, 4);
+    for (int y = 0; y < H; y += 4)
+        for (int x = 0; x < W; x += 4) {
+            int i = (y / 4) * (W / 4) + x / 4;
+            assert(gx[i] == fx[y * W + x] && gy[i] == fy[y * W + x]);
+        }
     assert(fx[32*W+32] == 12 && fy[32*W+32] == 0);
     for (int i = 0; i < W*H/16; i++) { fx[i] = 12; fy[i] = 0; }
     for (int n = 2; n <= 4; n++) {

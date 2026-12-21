@@ -65,10 +65,10 @@
 
     <!-- Strings related to Settings -->
     <string name="pref_header_general">General</string>
-    <string name="pref_header_general_summary"></string>
+    <string name="pref_header_general_summary">Resume playback, background audio, language and theme</string>
 
     <string name="pref_header_video">Video</string>
-    <string name="pref_header_video_summary"></string>
+    <string name="pref_header_video_summary">Decoding, upscaling and gradients</string>
 
     <string name="pref_header_ui">User interface</string>
     <string name="pref_header_ui_summary"></string>
@@ -77,10 +77,8 @@
     <string name="pref_header_gestures_summary"></string>
 
     <string name="pref_header_developer">Developer</string>
-    <string name="pref_header_developer_summary"></string>
+    <string name="pref_header_developer_summary">Statistics, audio focus and diagnostics</string>
 
-    <string name="pref_header_advanced">Advanced</string>
-    <string name="pref_header_advanced_summary"></string>
 
 
 
@@ -96,17 +94,12 @@
     <string name="pref_default_subtitle_language_message">Subtitle language(s) to be selected by default when playing a video with multiple subtitles.\nTwo- or three-letter languages codes work. Multiple values can be delimited by comma.</string>
     <string name="pref_default_subtitle_language_summary" translatable="false">%s</string>
 
-    <string name="pref_hardware_decoding_title">Hardware decoding</string>
-    <string name="pref_hardware_decoding_summary">Prefer hardware decoding with frame readback for interpolation. If incompatible, switch to software decoding and show a notification.</string>
+    <string name="pref_hardware_decoding_title">Prefer hardware decoding</string>
+    <string name="pref_hardware_decoding_summary">Recommended. Frame generation reads decoded frames back into memory and switches to software if needed. Turn off if the picture is corrupted.</string>
 
-    <string name="pref_frame_generation_hardware_title">ANVIL frame generation hardware</string>
 
-    <string name="pref_lsfg_hardware_2x">LSFG 2× hardware</string>
-    <string name="pref_lsfg_hardware_3x">LSFG 3× hardware</string>
-    <string name="pref_lsfg_hardware_4x">LSFG 4× hardware</string>
-    <string name="pref_lsfg_auto_gpu">Switch to GPU when NPU falls behind</string>
-    <string name="pref_lsfg_auto_gpu_summary">Save the GPU preference for this multiplier across videos once it produces frames. Turn off to keep manual selections.</string>
-    <string name="pref_lsfg_flow_title">LSFG motion estimation for 1080p</string>
+    <string name="pref_lsfg_auto_gpu_summary">Keep the same motion resolution and save this multiplier after successful GPU output.</string>
+    <string name="pref_lsfg_flow_title">LSFG 3 motion resolution</string>
     <string name="pref_peak_refresh_title">Prefer peak refresh rate during frame generation</string>
     <string name="pref_peak_refresh_summary">Request the highest refresh rate at the current resolution, even at 2×. May increase power use. When off, targets above 60 fps automatically request a suitable high refresh rate.</string>
 
@@ -114,8 +107,8 @@
     <string name="pref_background_play_summary">Decide when playback should be automatically resumed background.</string>
     <string name="pref_background_play_default" translatable="false">never</string>
 
-    <string name="pref_save_position_title">Save position on quit</string>
-    <string name="pref_save_position_summary">Remember current playback position on exit. When the same file is played again the player will seek to the previous position.</string>
+    <string name="pref_save_position_title">Remember position on exit</string>
+    <string name="pref_save_position_summary">Resume local files where you left off. Folder history tracks playback separately.</string>
 
     <string name="pref_auto_rotation_title">Screen orientation</string>
     <string name="pref_auto_rotation_summary">Decide which orientation the player will use for landscape or portrait videos.</string>
@@ -158,43 +151,23 @@
     <string name="pref_gesture_tap_right_title">Repeated taps (right)</string>
     <string name="pref_gesture_tap_right_default" translatable="false">seek</string>
 
-    <string name="pref_gesture_custom_helptext">When a tap gesture is set to \"Custom\" it can be bound to any command by editing input.conf. The key codes are <b>0x10001</b> (left), <b>0x10002</b> (center), <b>0x10003</b> (right).\nFor example you could bind to seeking by 6s:\n\t\t0x10003 no-osd seek 6</string>
 
-    <string name="pref_video_upscale_title">Upscaling filter</string>
 
-    <string name="pref_video_downscale_title">Downscaling filter</string>
 
-    <string name="pref_video_debanding_title">Debanding</string>
-    <string name="pref_video_debanding_summary">Select video debanding mode.</string>
 
-    <string name="pref_video_interpolation_title">Interpolation</string>
-    <string name="pref_video_interpolation_message">Reduce judder caused by mismatched video FPS and display refresh rate.</string>
-    <string name="pref_video_interpolation_sync_default" translatable="false">audio</string>
 
-    <string name="pref_video_tscale_title">Temporal interpolation filter</string>
-    <string name="pref_video_tscale_summary">Select the filter used for interpolating the temporal axis (frames).</string>
-    <string name="pref_video_tscale_message">These settings only take effect if interpolation is enabled above.</string>
 
-    <string name="pref_video_fastdecode_title">Low-quality video decoding</string>
-    <string name="pref_video_fastdecode_summary">Trades quality for performance and thus fluent playback.\n<b>REDUCES QUALITY A LOT</b></string>
 
     <string name="pref_ignore_audio_focus_title">Ignore audio focus</string>
     <string name="pref_ignore_audio_focus_summary">Do not pause playback or reduce volume when other applications play audio at the same time.</string>
 
     <string name="pref_stats_mode_title">Show stats</string>
-    <string name="pref_stats_mode_summary">Choose which statistics are displayed</string>
 
     <string name="pref_gpu_debug_title">Enable OpenGL debugging</string>
 
-    <string name="pref_gpu_next_title">Use gpu-next</string>
-    <string name="pref_gpu_next_summary">Use new video rendering backend, based on libplacebo.</string>
 
 
-    <string name="pref_edit_mpv_conf">Edit mpv.conf</string>
-    <string name="pref_edit_mpv_conf_message">You can directly edit mpv\'s configuration here.</string>
 
-    <string name="pref_edit_input_conf">Edit input.conf</string>
-    <string name="pref_edit_input_conf_message">You can edit input.conf here, this is mainly useful for TV remotes and keyboards.\n\nImportant: this app has some hardcoded keys which can\'t be redefined here, e.g. \'j\' to cycle subtitles.</string>
 
     <!-- Strings used in Settings dialog preferences -->
     <string name="scaler_filter">Filter function</string>
@@ -249,4 +222,17 @@
     <string name="project_credits">Open source components</string>
     <string name="project_attribution">Based on mpv-android-anvil, mpv and FFmpeg. LSFG uses lsfg-hexagon and the DroidDeck Vulkan port of lsfg-vk. See the repository for licenses.</string>
     <string name="framegen_repository" translatable="false">https://github.com/NyaiiSan/FramegenPlayer</string>
+    <string name="fg_settings">Frame generation</string>
+    <string name="fg_settings_summary">Engine, hardware by multiplier and automatic switching</string>
+    <string name="use_lsfg">Use LSFG 3</string>
+    <string name="use_lsfg_summary">Turn off to use built-in ANVIL. Choices below apply to all videos.</string>
+    <string name="lsfg_only">Only %1$s is supported by this model. Other preferences are retained.</string>
+    <string name="import_lsfg_first">Using ANVIL. Import and verify Lossless.dll from the engine menu on the home screen first.</string>
+    <string name="auto_gpu_title">Switch to GPU when NPU stalls persist</string>
+    <string name="anvil_auto_summary">GPU motion compensation may look different. Save this multiplier after successful output.</string>
+    <string name="quality_and_display">Quality and display</string>
+    <string name="upscale_title">Upscaling</string>
+    <string name="upscale_summary">%1$s. For lower resolution video, choose Sharp for detail or Power saver to reduce heat and dropped frames.</string>
+    <string name="smooth_gradients">Reduce color banding</string>
+    <string name="gradients_summary">Smooth visible bands in skies and shadows using the GPU. May soften textures and use more power.</string>
 </resources>

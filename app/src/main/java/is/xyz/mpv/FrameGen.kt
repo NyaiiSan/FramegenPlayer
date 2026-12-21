@@ -46,23 +46,21 @@ internal object FrameGen {
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
     const val LSFG_AUTO_GPU = "framegen_lsfg_auto_gpu"
-    fun lsfgKey(mult: Int): String {
+    const val ANVIL_AUTO_GPU = "framegen_anvil_auto_gpu"
+    fun autoKey(lsfg: Boolean) = if (lsfg) LSFG_AUTO_GPU else ANVIL_AUTO_GPU
+
+    fun hardwareKey(lsfg: Boolean, mult: Int): String {
         require(mult in 2..4)
-        return "${LSFG_HARDWARE}_${mult}x"
+        return "${if (lsfg) LSFG_HARDWARE else HARDWARE}_${mult}x"
     }
 
-    // Migrate before AndroidX inflates ListPreferences and persists XML defaults.
-    fun migrateLsfgHardware(ctx: Context) {
+    // Legacy global values remain the default for each untouched multiplier.
+    fun preference(ctx: Context, lsfg: Boolean, mult: Int): FrameGenHardware {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-        if (!prefs.contains(LSFG_HARDWARE)) return
-        val old = FrameGenHardware.from(prefs.getString(LSFG_HARDWARE, null))
-        val edit = prefs.edit()
-        for (mult in 2..4) {
-            val key = lsfgKey(mult)
-            if (!prefs.contains(key)) edit.putString(key, old.value)
-        }
-        edit.remove(LSFG_HARDWARE).apply()
+        val old = prefs.getString(if (lsfg) LSFG_HARDWARE else HARDWARE, null)
+        return FrameGenHardware.from(prefs.getString(hardwareKey(lsfg, mult), old))
     }
+
     fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)
         .getString("framegen_lsfg_flow", "1280")) {
         "1024" -> 1024
@@ -75,15 +73,12 @@ internal object FrameGen {
     fun params(ctx: Context) = File(ctx.noBackupFilesDir, "lsfg-params")
     fun multiplier(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)
         .getInt(MULT, 2).coerceIn(1, 4)
-    fun hardware(ctx: Context) = FrameGenHardware.from(PreferenceManager
-        .getDefaultSharedPreferences(ctx).getString(HARDWARE, FrameGenHardware.NPU.value))
+    fun hardware(ctx: Context, mult: Int = multiplier(ctx)) =
+        preference(ctx, false, mult.coerceIn(2, 4))
     fun model(ctx: Context) = LsfgModel(if (dll(ctx).isFile)
         PreferenceManager.getDefaultSharedPreferences(ctx).getInt(LSFG_FEATURES, 0) else 0)
-    fun lsfgHardware(ctx: Context, mult: Int = multiplier(ctx)): FrameGenHardware {
-        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-        val value = prefs.getString(lsfgKey(mult.coerceIn(2, 4)), prefs.getString(LSFG_HARDWARE, null))
-        return model(ctx).hardware(FrameGenHardware.from(value))
-    }
+    fun lsfgHardware(ctx: Context, mult: Int = multiplier(ctx)) =
+        model(ctx).hardware(preference(ctx, true, mult.coerceIn(2, 4)))
 
     private fun probe(ctx: Context, path: String) =
         MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath, flowWidth(ctx))

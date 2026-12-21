@@ -1,0 +1,22 @@
+<resources>
+    <style name="HardwareHeading">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textAppearance">?attr/textAppearanceTitleSmall</item>
+        <item name="android:textColor">?attr/colorPrimary</item>
+        <item name="android:gravity">center</item>
+    </style>
+    <style name="HardwareButton" parent="HomeRate">
+        <item name="android:maxLines">1</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10sp</item>
+        <item name="android:autoSizeMaxTextSize">14sp</item>
+        <item name="android:autoSizeStepGranularity">1sp</item>
+    </style>
+    <string-array name="upscale_values" translatable="false">
+        <item></item>
+        <item>bilinear</item>
+        <item>lanczos</item>
+    </string-array>
+</resources>

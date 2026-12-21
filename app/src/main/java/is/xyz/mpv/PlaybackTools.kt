@@ -103,6 +103,19 @@ internal fun seekTarget(position: Double, duration: Double): Double {
     return position.coerceIn(0.0, limit)
 }
 
+internal enum class PlaybackStats(val key: String) {
+    OFF(""), FPS("native_fps"), VIDEO("video"), TIMING("timing"), BUFFER("buffer");
+
+    companion object {
+        fun from(value: String?) = when (value) {
+            "lua1" -> VIDEO
+            "lua2" -> TIMING
+            "lua3" -> BUFFER
+            else -> entries.firstOrNull { it.key == value } ?: OFF
+        }
+    }
+}
+
 internal class FrameMeter {
     private var previous: List<Long>? = null
     private var sampledAt = 0L
@@ -119,7 +132,7 @@ internal class FrameMeter {
             else "丢帧 +${total - old}   累计 $total"
     }
 
-    fun sample(data: String?, now: Long): String {
+    fun sample(data: String?, now: Long, compact: Boolean = false): String {
         val counters = data?.split(' ')?.mapNotNull { it.toLongOrNull() }
         if (counters == null || counters.size != 4) {
             reset()
@@ -132,6 +145,7 @@ internal class FrameMeter {
         if (old == null || elapsed <= 0 || (0..2).any { counters[it] < old[it] }) return "帧率采样中…"
         fun fps(index: Int) = ((counters[index] - old[index]) * 1000.0 / elapsed).roundToInt()
         val present = if (counters[3] == 1L && old[3] == 1L) "   呈现 ${fps(2)}" else ""
+        if (compact && present.isNotEmpty()) return "解码 ${fps(0)}$present FPS"
         return "解码 ${fps(0)}   提交 ${fps(1)}$present FPS"
     }
 }

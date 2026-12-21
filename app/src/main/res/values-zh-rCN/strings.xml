@@ -71,25 +71,20 @@
     <string name="pref_default_subtitle_language_title">默认字幕语言</string>
     <string name="pref_default_subtitle_language_message">选择播放带有多个字幕的视频时默认选择的字幕语言。\n容器通常使用两或三个字母的语言代码。多个值可以用逗号分隔。</string>
 
-    <string name="pref_hardware_decoding_title">硬件解码</string>
-    <string name="pref_hardware_decoding_summary">补帧时优先使用硬解回读。不兼容时自动切换到软件解码并提示。</string>
+    <string name="pref_hardware_decoding_title">优先硬件解码</string>
+    <string name="pref_hardware_decoding_summary">建议开启。补帧时会把解码结果读回内存，不兼容时自动切换到软件解码。遇到花屏可尝试关闭。</string>
 
-    <string name="pref_frame_generation_hardware_title">ANVIL 补帧硬件</string>
 
-    <string name="pref_lsfg_hardware_2x">LSFG 2× 补帧硬件</string>
-    <string name="pref_lsfg_hardware_3x">LSFG 3× 补帧硬件</string>
-    <string name="pref_lsfg_hardware_4x">LSFG 4× 补帧硬件</string>
-    <string name="pref_lsfg_auto_gpu">NPU 持续超时时切换到 GPU</string>
-    <string name="pref_lsfg_auto_gpu_summary">GPU 成功补帧后，全局保存当前倍率的选择。关闭后只按手动设置使用硬件。</string>
-    <string name="pref_lsfg_flow_title">LSFG 运动估计精度（1080p）</string>
+    <string name="pref_lsfg_auto_gpu_summary">保持当前光流精度，GPU 成功补帧后记住该倍率。</string>
+    <string name="pref_lsfg_flow_title">LSFG 3 运动分析精度</string>
     <string name="pref_peak_refresh_title">补帧时优先最高刷新率</string>
     <string name="pref_peak_refresh_summary">开启后，2× 等低倍率也会申请当前分辨率下的最高刷新率，可能增加耗电。关闭时，目标超过 60 帧会自动申请合适的高刷模式。</string>
 
     <string name="pref_background_play_title">后台播放</string>
     <string name="pref_background_play_summary">何时在后台自动恢复播放</string>
 
-    <string name="pref_save_position_title">退出时保存位置</string>
-    <string name="pref_save_position_summary">退出时记住当前播放位置。再次播放相同文件时，回到之前的位置。</string>
+    <string name="pref_save_position_title">退出时记住播放位置</string>
+    <string name="pref_save_position_summary">再次打开同一本地文件时从上次进度继续。目录播放进度由历史目录单独记录。</string>
 
     <string name="pref_auto_rotation_title">屏幕方向</string>
     <string name="pref_auto_rotation_summary">决定 mpv 以横向/纵向播放视频</string>
@@ -127,23 +122,11 @@
 
     <string name="pref_header_video">视频</string>
 
-    <string name="pref_gesture_custom_helptext">当一个触摸屏手势被设置为“自定义”时，它可以通过编辑 input.conf 来绑定任意命令行为。这些按键代码分别为 <b>0x10001</b>(左)，<b>0x10002</b>(中)，<b>0x10003</b>(右)。\n比如你可以绑定命令快进6s：\n\t\t0x10003 no-osd seek 6</string>
-    <string name="pref_video_upscale_title">图像采样放大过滤器</string>
 
-    <string name="pref_video_downscale_title">图像采样缩小过滤器</string>
 
-    <string name="pref_video_debanding_title">去色带</string>
-    <string name="pref_video_debanding_summary">选择一项视频去色带模式</string>
 
-    <string name="pref_video_interpolation_title">视频插值</string>
-    <string name="pref_video_interpolation_message">减少由视频帧率与显示刷新率不匹配引起的抖动。</string>
 
-    <string name="pref_video_tscale_title">时序插值过滤器</string>
-    <string name="pref_video_tscale_summary">选择用于时间轴（帧）插值的过滤器</string>
-    <string name="pref_video_tscale_message">这些设置仅在以上过滤器启用时生效。</string>
 
-    <string name="pref_video_fastdecode_title">低质量视频解码</string>
-    <string name="pref_video_fastdecode_summary">以更低质量换取更好性能从而更流畅地播放。\n<b>这会严重降低视频质量</b></string>
 
     <string name="pref_header_developer">开发者</string>
 
@@ -151,21 +134,13 @@
     <string name="pref_ignore_audio_focus_summary">如果选中则在其它应用同时播放音频时不会暂停播放或降低音量。</string>
 
     <string name="pref_stats_mode_title">显示统计数据</string>
-    <string name="pref_stats_mode_summary">选择要显示的统计数据</string>
 
     <string name="pref_gpu_debug_title">启用 OpenGL 调试</string>
 
 
-    <string name="pref_header_advanced">高级</string>
 
-    <string name="pref_gpu_next_title">使用 gpu-next</string>
-    <string name="pref_gpu_next_summary">使用新的视频渲染后端，基于 libplacebo。</string>
 
-    <string name="pref_edit_mpv_conf">编辑 mpv.conf</string>
-    <string name="pref_edit_mpv_conf_message">您可以在这里直接编辑 mpv 的配置。</string>
 
-    <string name="pref_edit_input_conf">编辑 input.conf</string>
-    <string name="pref_edit_input_conf_message">您可以在这里编辑 input.conf，主要在自定义电视遥控和键盘控制方面很有用。\n\n重要：mpv-android 有些硬编码的键盘处理程序不能在这里重新定义，例如 \'j\' 用于循环字幕。</string>
 
     <!-- Strings used in Settings dialog preferences -->
     <string name="scaler_filter">过滤器函数</string>
@@ -200,4 +175,20 @@
     <string name="project_source">项目源码</string>
     <string name="project_credits">开源组件</string>
     <string name="project_attribution">基于 mpv-android-anvil、mpv 和 FFmpeg 开发。LSFG 使用 lsfg-hexagon 与 DroidDeck 移植的 lsfg-vk。许可信息见项目仓库。</string>
+    <string name="fg_settings">补帧</string>
+    <string name="fg_settings_summary">引擎、各倍率的硬件偏好与自动切换</string>
+    <string name="use_lsfg">使用 LSFG 3</string>
+    <string name="use_lsfg_summary">关闭后使用内置 ANVIL。下方选择对所有视频生效。</string>
+    <string name="lsfg_only">当前模型仅支持 %1$s，已保留其他硬件偏好。</string>
+    <string name="import_lsfg_first">当前使用 ANVIL。请先在首页的引擎菜单导入并验证 Lossless.dll。</string>
+    <string name="auto_gpu_title">NPU 持续超时时切换到 GPU</string>
+    <string name="anvil_auto_summary">GPU 使用运动补偿，画质可能不同。成功补帧后记住该倍率。</string>
+    <string name="quality_and_display">画质与显示</string>
+    <string name="pref_header_general_summary">播放进度、后台播放、语言与主题</string>
+    <string name="pref_header_video_summary">解码、画面放大与色带处理</string>
+    <string name="pref_header_developer_summary">统计文字、音频焦点与调试</string>
+    <string name="upscale_title">画面放大</string>
+    <string name="upscale_summary">%1$s。低分辨率视频放大时生效。追求细节可选清晰，掉帧或发热时选省电。</string>
+    <string name="smooth_gradients">减轻色带</string>
+    <string name="gradients_summary">用 GPU 平滑天空、暗部等渐变中的色阶。可能略微损失纹理并增加耗电，看到明显色带时再开启。</string>
 </resources>

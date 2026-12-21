@@ -11,17 +11,17 @@
         <item>默认纵向</item>
         <item>设备</item>
     </string-array>
-    <string-array name="deband_entries">
-        <item>禁用</item>
-        <item>CPU</item>
-        <item>GPU</item>
+    <string-array name="playback_stats_entries">
+        <item>关闭</item>
+        <item>帧率与丢帧</item>
+        <item>视频与解码</item>
+        <item>补帧耗时</item>
+        <item>网络缓存</item>
     </string-array>
-    <string-array name="stats_entries">
-        <item>无</item>
-        <item>解码与呈现帧率、丢帧数</item>
-        <item>stats.lua：常规</item>
-        <item>stats.lua：计时</item>
-        <item>stats.lua：缓存</item>
+    <string-array name="upscale_labels">
+        <item>自动（推荐）</item>
+        <item>省电</item>
+        <item>清晰</item>
     </string-array>
 
     <string-array name="gestures_entries">
@@ -46,17 +46,9 @@
         <item>播放/暂停</item>
         <item>自定义</item>
     </string-array>
-    <string-array name="frame_generation_hardware_entries">
-        <item>NPU · ANVIL（推荐）</item>
-        <item>GPU · Vulkan（不依赖 NPU）</item>
-    </string-array>
     <string-array name="lsfg_flow_entries">
         <item>流畅优先 · 1024 × 576</item>
         <item>均衡 · 1280 × 720</item>
         <item>画质优先 · 1536 × 864</item>
-    </string-array>
-    <string-array name="lsfg_hardware_entries">
-        <item>NPU · Hexagon Tier 2</item>
-        <item>GPU · LSFG Vulkan（实验性）</item>
     </string-array>
 </resources>
