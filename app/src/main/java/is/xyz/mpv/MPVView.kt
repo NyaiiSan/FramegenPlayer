@@ -377,16 +377,13 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
 
     data class PlaylistItem(val index: Int, val filename: String, val title: String?)
 
-    fun loadPlaylist(): MutableList<PlaylistItem> {
-        val playlist = mutableListOf<PlaylistItem>()
-        val count = MPVLib.getPropertyInt("playlist-count")!!
-        for (i in 0 until count) {
-            val filename = MPVLib.getPropertyString("playlist/$i/filename")!!
-            val title = MPVLib.getPropertyString("playlist/$i/title")
-            playlist.add(PlaylistItem(index=i, filename=filename, title=title))
-        }
-        return playlist
+    fun playlistItem(index: Int): PlaylistItem {
+        val filename = MPVLib.getPropertyString("playlist/$index/filename").orEmpty()
+        val title = MPVLib.getPropertyString("playlist/$index/title")
+        return PlaylistItem(index, filename, title)
     }
+
+    fun loadPlaylist() = List(MPVLib.getPropertyInt("playlist-count") ?: 0, ::playlistItem)
 
     data class Chapter(val index: Int, val title: String?, val time: Double)
 

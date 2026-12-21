@@ -188,8 +188,10 @@ class PreferenceActivity : AppCompatActivity(),
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.pref_ui, rootKey)
             val packageManager = requireContext().packageManager
-            if (!packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT))
-                findPreference<Preference>("auto_rotation")?.isEnabled = false
+            if (!packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT)) {
+                findPreference<Preference>("player_sensor_rotation")?.isEnabled = false
+                findPreference<Preference>("player_start_landscape")?.isEnabled = false
+            }
         }
     }
 

@@ -28,7 +28,7 @@ internal class PlaylistDialog(private val player: MPVView, private val close: ()
         binding = DialogPlaylistBinding.inflate(layoutInflater)
 
         // Set up recycler view
-        binding.list.adapter = CustomAdapter(this)
+        binding.list.adapter = PlaylistAdapter({ playlist.size }, { selectedIndex }, { playlist[it] }, ::clickItem)
         binding.closeBtn.setOnClickListener { close() }
         refresh()
 
@@ -84,44 +84,49 @@ internal class PlaylistDialog(private val player: MPVView, private val close: ()
         listeners?.onItemPicked(item)
     }
 
-    class CustomAdapter(private val parent: PlaylistDialog) :
-        RecyclerView.Adapter<CustomAdapter.ViewHolder>() {
-
-        class ViewHolder(parent: PlaylistDialog, private val row: DialogPlaylistItemBinding) :
-            RecyclerView.ViewHolder(row.root) {
-            init {
-                itemView.setOnClickListener { parent.clickItem(bindingAdapterPosition) }
-            }
-
-            fun bind(item: MPVView.PlaylistItem, selected: Boolean) {
-                itemView.isSelected = selected
-                row.number.isVisible = !selected
-                row.number.text = (item.index + 1).toString()
-                row.current.isVisible = selected
-                // Only directory playlists use relative paths as their display titles.
-                val title = item.title?.takeIf { it.isNotBlank() } ?: Utils.fileBasename(item.filename)
-                val folder = if (item.filename.startsWith("fgvideo://")) title.substringBeforeLast('/', "") else ""
-                row.folder.isVisible = folder.isNotEmpty()
-                row.folder.text = folder
-                row.title.text = if (folder.isEmpty()) title else title.substringAfterLast('/')
-                row.title.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            }
-        }
-
-        override fun onCreateViewHolder(viewGroup: ViewGroup, viewType: Int): ViewHolder {
-            val inflater = LayoutInflater.from(viewGroup.context)
-            return ViewHolder(parent, DialogPlaylistItemBinding.inflate(inflater, viewGroup, false))
-        }
-
-        override fun onBindViewHolder(viewHolder: ViewHolder, position: Int) {
-            val item = parent.playlist[position]
-            viewHolder.bind(item, item.index == parent.selectedIndex)
-        }
-
-        override fun getItemCount() = parent.playlist.size
-    }
-
     companion object {
         private const val TAG = "mpv"
     }
+}
+
+internal class PlaylistAdapter(
+    private val count: () -> Int,
+    private val selected: () -> Int,
+    private val itemAt: (Int) -> MPVView.PlaylistItem,
+    private val pick: (Int) -> Unit,
+) : RecyclerView.Adapter<PlaylistAdapter.ViewHolder>() {
+    class ViewHolder(private val row: DialogPlaylistItemBinding, pick: (Int) -> Unit) :
+        RecyclerView.ViewHolder(row.root) {
+        init {
+            itemView.setOnClickListener {
+                if (bindingAdapterPosition != RecyclerView.NO_POSITION) pick(bindingAdapterPosition)
+            }
+        }
+
+        fun bind(item: MPVView.PlaylistItem, selected: Boolean) {
+            itemView.isSelected = selected
+            row.number.isVisible = !selected
+            row.number.text = (item.index + 1).toString()
+            row.current.isVisible = selected
+            // Only directory playlists use relative paths as their display titles.
+            val title = item.title?.takeIf { it.isNotBlank() } ?: Utils.fileBasename(item.filename)
+            val folder = if (item.filename.startsWith("fgvideo://")) title.substringBeforeLast('/', "") else ""
+            row.folder.isVisible = folder.isNotEmpty()
+            row.folder.text = folder
+            row.title.text = if (folder.isEmpty()) title else title.substringAfterLast('/')
+            row.title.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    override fun onCreateViewHolder(viewGroup: ViewGroup, viewType: Int): ViewHolder {
+        val inflater = LayoutInflater.from(viewGroup.context)
+        return ViewHolder(DialogPlaylistItemBinding.inflate(inflater, viewGroup, false), pick)
+    }
+
+    override fun onBindViewHolder(viewHolder: ViewHolder, position: Int) {
+        val item = itemAt(position)
+        viewHolder.bind(item, item.index == selected())
+    }
+
+    override fun getItemCount() = count()
 }
