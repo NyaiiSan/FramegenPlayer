@@ -21,7 +21,7 @@ class VideoGradeTest {
         preview.dismiss()
         assertEquals(saved, preview.target)
         preview.selection = VideoGrade(VideoLook.CRIMSON, 55)
-        val confirmed = preview.commit()
+        val confirmed = preview.commit(preview.target, preview.target)
         preview.dismiss()
         for (next in listOf(null, input.copy(transfer = "hlg"), input.copy(transfer = "pq"),
                 input.copy(matrix = "dolbyvision"))) {
@@ -31,9 +31,29 @@ class VideoGradeTest {
         preview.input = input
         assertEquals(confirmed, preview.target)
         preview.selection = preview.selection.copy(strength = 0)
-        assertEquals(VideoGrade(), preview.commit())
+        assertEquals(VideoGrade(), preview.commit(VideoGrade(), VideoGrade()))
         preview.dismiss()
         assertEquals(VideoGrade(), preview.selection)
+    }
+
+    @Test fun applyWhileScrubbingOnlySavesTheTappedStrengthAfterItLoads() {
+        val previous = VideoGrade(VideoLook.DUSK, 80)
+        val preview = GradePreview(previous)
+        preview.input = FrameGenInput(1920, 1080, 24.0, "yuv420p", "bt.1886", "bt.709", false)
+        val tapped = previous.copy(strength = 55)
+        preview.selection = tapped
+        assertTrue(preview.available)
+        assertEquals(null, preview.commit(tapped, previous))
+        preview.selection = previous.copy(strength = 35)
+        assertEquals(null, preview.commit(tapped, tapped))
+        preview.dismiss()
+        assertEquals(previous, preview.selection)
+        preview.selection = tapped
+        assertEquals(tapped, preview.commit(tapped, tapped))
+        preview.dismiss()
+        assertEquals(tapped, preview.selection)
+        preview.input = null
+        assertEquals(null, preview.commit(VideoGrade(), VideoGrade()))
     }
 
     @Test fun bypassDoesNotOverwriteSavedSelection() {

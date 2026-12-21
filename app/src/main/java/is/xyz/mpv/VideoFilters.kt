@@ -34,12 +34,12 @@ internal class VideoFilters(private val activity: AppCompatActivity) {
 
     fun onSource(input: FrameGenInput?) {
         preview.input = input
+        panel?.confirm?.isEnabled = preview.available
         render()
     }
 
     private fun render(dragging: Boolean = false) {
         val target = preview.target
-        panel?.confirm?.isEnabled = preview.available && loaded == target
         if (target == requested) return
         requested = target
         job?.cancel()
@@ -66,7 +66,6 @@ internal class VideoFilters(private val activity: AppCompatActivity) {
     private fun applyLut(target: VideoGrade, path: String) {
         MPVLib.setPropertyString("lut", path)
         loaded = target
-        panel?.confirm?.isEnabled = preview.available && loaded == preview.target
     }
 
     fun failed() {
@@ -120,10 +119,18 @@ internal class VideoFilters(private val activity: AppCompatActivity) {
         }
         ui.cancel.setOnClickListener { dialog.cancel() }
         ui.confirm.setOnClickListener {
-            val saved = preview.commit()
-            prefs.edit().putString("video_look", saved.look.key)
-                .putInt("video_look_strength", saved.strength).apply()
-            dialog.dismiss()
+            // Keep the button stable while scrubbing. Wait only after a tap,
+            // including the debounce interval for the last slider position.
+            val tapped = preview.target
+            render()
+            activity.lifecycleScope.launch {
+                if (loaded != tapped) job?.join()
+                if (!dialog.isShowing) return@launch
+                val saved = preview.commit(tapped, loaded) ?: return@launch
+                prefs.edit().putString("video_look", saved.look.key)
+                    .putInt("video_look_strength", saved.strength).apply()
+                dialog.dismiss()
+            }
         }
         dialog.setOnDismissListener {
             panel = null
