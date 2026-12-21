@@ -22,31 +22,35 @@
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="vertical" android:padding="16dp">
                 <TextView android:id="@+id/device" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:textAppearance="?attr/textAppearanceLabelLarge" android:textColor="?attr/colorPrimary"/>
+                    android:layout_marginStart="4dp"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"/>
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:gravity="center_vertical" android:layout_marginVertical="4dp">
-                    <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-                        android:text="补帧倍率" android:textAppearance="?attr/textAppearanceTitleMedium"/>
+                    android:gravity="center_vertical" android:layout_marginVertical="2dp">
                     <Button android:id="@+id/engine" style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content" android:layout_height="wrap_content"
-                        android:contentDescription="选择补帧引擎"/>
+                        android:minHeight="48dp" android:paddingHorizontal="8dp"/>
+                    <TextView android:id="@+id/hint" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="wrap_content" android:layout_marginEnd="4dp" android:gravity="end"
+                        android:textAppearance="?attr/textAppearanceBodySmall" android:textColor="?attr/colorOnSurfaceVariant"/>
                 </LinearLayout>
-                <com.google.android.material.button.MaterialButtonToggleGroup android:id="@+id/rates"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    app:shapeAppearance="@style/HomeShape" app:innerCornerSize="0dp"
-                    app:selectionRequired="true" app:singleSelection="true">
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/rate1" style="@style/HomeRate" android:text="关闭"/>
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/rate2" style="@style/HomeRate" android:text="2×"/>
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/rate3" style="@style/HomeRate" android:text="3×"/>
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/rate4" style="@style/HomeRate" android:text="4×"/>
-                </com.google.android.material.button.MaterialButtonToggleGroup>
-                <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp" android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?attr/colorOnSurfaceVariant"/>
+                <is.xyz.mpv.HomeSlider android:id="@+id/rates" style="@style/HomeSlider"
+                    android:contentDescription="补帧倍率">
+                    <androidx.appcompat.widget.AppCompatRadioButton
+                        android:id="@+id/rate1" style="@style/HomeSegment" android:text="关闭"/>
+                    <androidx.appcompat.widget.AppCompatRadioButton
+                        android:id="@+id/rate2" style="@style/HomeSegment" android:text="2×"/>
+                    <androidx.appcompat.widget.AppCompatRadioButton
+                        android:id="@+id/rate3" style="@style/HomeSegment" android:text="3×"/>
+                    <androidx.appcompat.widget.AppCompatRadioButton
+                        android:id="@+id/rate4" style="@style/HomeSegment" android:text="4×"/>
+                </is.xyz.mpv.HomeSlider>
+                <is.xyz.mpv.HomeSlider android:id="@+id/hardware" style="@style/HomeSlider"
+                    android:layout_marginTop="10dp" android:contentDescription="硬件偏好">
+                    <androidx.appcompat.widget.AppCompatRadioButton
+                        android:id="@+id/hardwareNpu" style="@style/HomeSegment" android:text="NPU"/>
+                    <androidx.appcompat.widget.AppCompatRadioButton
+                        android:id="@+id/hardwareGpu" style="@style/HomeSegment" android:text="GPU"/>
+                </is.xyz.mpv.HomeSlider>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"

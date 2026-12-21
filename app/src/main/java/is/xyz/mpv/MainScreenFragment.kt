@@ -118,9 +118,9 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         }
         screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
         screen.engine.setOnClickListener { selectEngine() }
-        screen.rates.addOnButtonCheckedListener { group, id, checked ->
-            if (checked) {
-                prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
+        for (index in 0 until screen.rates.childCount) {
+            screen.rates.getChildAt(index).setOnClickListener {
+                prefs.edit().putInt(FrameGen.MULT, index + 1).apply()
                 refreshEngine()
             }
         }
@@ -131,8 +131,6 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
 
     override fun onResume() {
         super.onResume()
-        val rates = ui.rates
-        rates.check(rates.getChildAt(FrameGen.multiplier(requireContext()) - 1).id)
         refreshEngine()
         refreshHistory()
     }
@@ -140,62 +138,54 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     private fun refreshEngine() {
         val ctx = requireContext()
         val arch = Elite.available(ctx)
-        val anvilHardware = FrameGen.hardware(ctx)
-        val lsfgHardware = FrameGen.lsfgHardware(ctx)
-        val backend = FrameGenRouting.select(
-            anvilHardware, lsfgHardware,
-            prefs.getBoolean(FrameGen.LSFG, false), FrameGen.model(ctx).usable,
-        )
-        val canPlay = arch != null
-        val mode = when (backend) {
-            FrameGenBackend.LSFG_NPU -> "LSFG 3 · NPU / Hexagon Tier 2"
-            FrameGenBackend.LSFG_GPU -> "LSFG 3 · GPU / Vulkan"
-            FrameGenBackend.ANVIL_GPU -> "ANVIL · GPU"
-            FrameGenBackend.ANVIL_NPU -> "ANVIL · NPU"
-        }
         val screen = ui
-        screen.device.text = when {
-            arch != null -> "骁龙 ${arch.label}   ·   Hexagon ${arch.htp}   ·   $mode"
-            else -> "此安装包未适配本机，请检查骁龙型号和构建选项"
-        }
-        listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = canPlay }
+        val mult = FrameGen.multiplier(ctx)
+        val model = FrameGen.model(ctx)
+        val lsfg = prefs.getBoolean(FrameGen.LSFG, false) && model.usable
+        val engine = if (lsfg) "LSFG 3" else "ANVIL"
+        screen.device.text = if (arch != null) "骁龙 ${arch.label}" else "此安装包未适配本机，请检查骁龙型号和构建选项"
+        listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = arch != null }
         screen.engine.isEnabled = arch != null && !checkingModel
-        if (checkingModel) {
-            screen.engine.text = "正在检查 LSFG…"
-            screen.hint.text = "正在本机验证模型并初始化 NPU 和 GPU，首次检查可能需要一分钟。"
-            return
+        screen.engine.text = if (checkingModel) "正在检查 LSFG…" else "$engine  ▾"
+        screen.engine.contentDescription = if (checkingModel) screen.engine.text else "选择补帧算法，当前 $engine"
+        screen.rates.showChoice(mult - 1)
+
+        val choice = HomeHardware.resolve(mult, lsfg, model, arch != null && !checkingModel) {
+            FrameGen.preference(ctx, lsfg, mult)
         }
-        screen.engine.text = when (backend) {
-            FrameGenBackend.LSFG_NPU -> "LSFG NPU  ▾"
-            FrameGenBackend.LSFG_GPU -> "LSFG GPU  ▾"
-            FrameGenBackend.ANVIL_GPU -> "ANVIL GPU  ▾"
-            FrameGenBackend.ANVIL_NPU -> "ANVIL NPU  ▾"
+        screen.hardware.showChoice(choice.selected?.ordinal, choice.key != null)
+        val opacity = if (choice.selected == null) 0.38f else 1f
+        screen.hardware.animate().cancel()
+        if (screen.hardware.isLaidOut) screen.hardware.animate().alpha(opacity).setDuration(160).start()
+        else screen.hardware.alpha = opacity
+        screen.hint.text = when {
+            mult == 1 -> "补帧已关闭"
+            checkingModel -> "正在验证本机模型"
+            arch == null -> "当前设备不可用"
+            lsfg && model.gpuOnly -> "当前模型仅支持 GPU"
+            lsfg && model.npuOnly -> "当前模型仅支持 NPU"
+            lsfg -> "720p / 1080p SDR"
+            else -> "1080p SDR"
         }
-        screen.hint.text = when (backend) {
-            FrameGenBackend.LSFG_NPU -> "Hexagon Tier 2 · 3×/4× 使用重叠输出与 CPU 转换 · 720p / 1080p SDR"
-            FrameGenBackend.LSFG_GPU -> when {
-                FrameGen.model(ctx).translated -> "DXBC 转 Vulkan · 720p / 1080p SDR"
-                else -> "LSFG · Vulkan GPU · 720p / 1080p SDR"
-            }
-            FrameGenBackend.ANVIL_GPU ->
-                "ANVIL · Vulkan GPU 生成全部中间帧 · 1080p SDR，最高 31 fps"
-            FrameGenBackend.ANVIL_NPU -> "ANVIL · NPU 生成中点，GPU 生成其余时刻 · 1080p SDR，最高 31 fps"
+
+        // Bind the key to the displayed engine and rate. Animation and state restoration never write.
+        fun choose(value: FrameGenHardware) {
+            val key = choice.key ?: return
+            prefs.edit().putString(key, value.value).apply()
         }
+        screen.hardwareNpu.setOnClickListener { choose(FrameGenHardware.NPU) }
+        screen.hardwareGpu.setOnClickListener { choose(FrameGenHardware.GPU) }
     }
 
     private fun selectEngine() {
         val ctx = requireContext()
-        val backend = if (FrameGen.hardware(ctx) == FrameGenHardware.GPU) "GPU" else "NPU"
         val usable = FrameGen.model(ctx).usable
-        val lsfgBackend = if (!usable) "重新检查已有的 Lossless.dll" else when (FrameGen.lsfgHardware(ctx)) {
-            FrameGenHardware.GPU -> "LSFG · GPU / Vulkan"
-            FrameGenHardware.NPU -> "LSFG · NPU / Hexagon Tier 2"
-        }
         val installed = Elite.available(ctx) != null && FrameGen.dll(ctx).isFile
         val choices = if (installed)
-            arrayOf("ANVIL · $backend", lsfgBackend, "更换 Lossless.dll", "删除 DLL 和模型缓存")
-        else arrayOf("ANVIL · $backend", "导入 Lossless.dll 使用 LSFG")
-        dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧引擎").setItems(choices) { _, i ->
+            arrayOf("ANVIL", if (usable) "LSFG 3" else "重新检查已有的 Lossless.dll",
+                "更换 Lossless.dll", "删除 DLL 和模型缓存")
+        else arrayOf("ANVIL", "导入 Lossless.dll 使用 LSFG 3")
+        dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧算法").setItems(choices) { _, i ->
             when {
                 i == 0 -> {
                     prefs.edit().putBoolean(FrameGen.LSFG, false).apply()

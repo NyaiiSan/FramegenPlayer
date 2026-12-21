@@ -223,9 +223,9 @@
     <string name="project_attribution">Based on mpv-android-anvil, mpv and FFmpeg. LSFG uses lsfg-hexagon and the DroidDeck Vulkan port of lsfg-vk. See the repository for licenses.</string>
     <string name="framegen_repository" translatable="false">https://github.com/NyaiiSan/FramegenPlayer</string>
     <string name="fg_settings">Frame generation</string>
-    <string name="fg_settings_summary">Engine, hardware by multiplier and automatic switching</string>
+    <string name="fg_settings_summary">Engine, automatic switching, quality and refresh rate</string>
     <string name="use_lsfg">Use LSFG 3</string>
-    <string name="use_lsfg_summary">Turn off to use built-in ANVIL. Choices below apply to all videos.</string>
+    <string name="use_lsfg_summary">Turn off to use built-in ANVIL. Choose hardware for each multiplier on the home screen.</string>
     <string name="lsfg_only">Only %1$s is supported by this model. Other preferences are retained.</string>
     <string name="import_lsfg_first">Using ANVIL. Import and verify Lossless.dll from the engine menu on the home screen first.</string>
     <string name="auto_gpu_title">Switch to GPU when NPU stalls persist</string>

@@ -176,9 +176,9 @@
     <string name="project_credits">开源组件</string>
     <string name="project_attribution">基于 mpv-android-anvil、mpv 和 FFmpeg 开发。LSFG 使用 lsfg-hexagon 与 DroidDeck 移植的 lsfg-vk。许可信息见项目仓库。</string>
     <string name="fg_settings">补帧</string>
-    <string name="fg_settings_summary">引擎、各倍率的硬件偏好与自动切换</string>
+    <string name="fg_settings_summary">补帧算法、自动切换、画质与刷新率</string>
     <string name="use_lsfg">使用 LSFG 3</string>
-    <string name="use_lsfg_summary">关闭后使用内置 ANVIL。下方选择对所有视频生效。</string>
+    <string name="use_lsfg_summary">关闭后使用内置 ANVIL。可在首页为每个倍率选择硬件。</string>
     <string name="lsfg_only">当前模型仅支持 %1$s，已保留其他硬件偏好。</string>
     <string name="import_lsfg_first">当前使用 ANVIL。请先在首页的引擎菜单导入并验证 Lossless.dll。</string>
     <string name="auto_gpu_title">NPU 持续超时时切换到 GPU</string>

@@ -5,10 +5,6 @@
         android:key="framegen_lsfg" android:defaultValue="false"
         android:title="@string/use_lsfg" app:iconSpaceReserved="false" />
 
-    <Preference
-        android:key="hardware_matrix" android:selectable="false"
-        android:layout="@layout/hardware_matrix" />
-
     <PreferenceCategory android:title="@string/auto_gpu_title" app:iconSpaceReserved="false">
         <SwitchPreferenceCompat
             android:key="framegen_anvil_auto_gpu" android:defaultValue="true"

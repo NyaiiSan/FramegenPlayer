@@ -4,6 +4,30 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FrameGenHardwareTest {
+    @Test fun homeFollowsEachEngineAndMultiplierWithoutChangingOtherChoices() {
+        val saved = mutableMapOf<String, FrameGenHardware>()
+        fun read(lsfg: Boolean, mult: Int) = HomeHardware.resolve(mult, lsfg, LsfgModel(3), true) {
+            saved[FrameGen.hardwareKey(lsfg, mult)] ?: FrameGenHardware.NPU
+        }
+        saved[requireNotNull(read(false, 3).key)] = FrameGenHardware.GPU
+        saved[requireNotNull(read(true, 2).key)] = FrameGenHardware.GPU
+        assertEquals(FrameGenHardware.NPU, read(false, 2).selected)
+        assertEquals(FrameGenHardware.GPU, read(false, 3).selected)
+        assertEquals(FrameGenHardware.NPU, read(false, 4).selected)
+        assertEquals(FrameGenHardware.NPU, read(true, 3).selected)
+        assertEquals(FrameGenHardware.GPU, read(true, 2).selected)
+        assertEquals(HomeHardware(null, null), read(false, 1))
+        assertEquals(FrameGenHardware.GPU, read(false, 3).selected)
+    }
+
+    @Test fun unavailableHardwareNeverProvidesAWritableKey() {
+        fun locked(bits: Int, available: Boolean) =
+            HomeHardware.resolve(2, true, LsfgModel(bits), available) { error("No preference needed") }
+        assertEquals(HomeHardware(null, null), locked(3, false))
+        assertEquals(HomeHardware(FrameGenHardware.GPU, null), locked(1, true))
+        assertEquals(HomeHardware(FrameGenHardware.NPU, null), locked(2, true))
+    }
+
     @Test fun gpuFallbackIsBoundToTheTestedMultiplier() {
         val trial = GpuTrial()
         val both = LsfgModel(3)

@@ -35,7 +35,7 @@ internal class LsfgModel(val bits: Int) {
             !usable -> "两种方式均不可用，未替换原文件。"
             gpuOnly -> "将使用 GPU 补帧。"
             npuOnly -> "将使用 NPU 补帧。"
-            else -> "将按设置中的硬件偏好补帧。"
+            else -> "将按首页所选倍率的硬件偏好补帧。"
         })
     }
 }

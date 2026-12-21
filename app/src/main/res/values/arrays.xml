@@ -114,6 +114,11 @@
         <item>Balanced · 1280 × 720</item>
         <item>Quality · 1536 × 864</item>
     </string-array>
+    <string-array name="upscale_values" translatable="false">
+        <item></item>
+        <item>bilinear</item>
+        <item>lanczos</item>
+    </string-array>
     <string-array name="lsfg_flow_values" translatable="false">
         <item>1024</item>
         <item>1280</item>

@@ -122,22 +122,25 @@ class BuildTest(unittest.TestCase):
         keys = {p.get(app + "key") for p in ET.parse(root / "pref_project.xml").getroot()}
         self.assertTrue({"project_version", "project_source"} <= keys)
 
-    def test_generation_matrix_and_video_controls(self):
+    def test_home_sliders_and_video_controls(self):
         res = Path(__file__).resolve().parents[1] / "app/src/main/res"
         android = "{http://schemas.android.com/apk/res/android}"
-        app = "{http://schemas.android.com/apk/res-auto}"
 
         def controls(name):
             return {n.get(android + "key"): n for n in ET.parse(res / "xml" / name).iter()}
 
         framegen = controls("pref_framegen.xml")
-        self.assertEqual(framegen["hardware_matrix"].get(android + "layout"), "@layout/hardware_matrix")
+        self.assertNotIn("hardware_matrix", framegen)
         for engine in ("anvil", "lsfg"):
             self.assertEqual(framegen[f"framegen_{engine}_auto_gpu"].get(android + "defaultValue"), "true")
-        pair = ET.parse(res / "layout/hardware_pair.xml").getroot()
-        self.assertEqual([b.get(android + "text") for b in pair], ["NPU", "GPU"])
-        for flag in ("selectionRequired", "singleSelection"):
-            self.assertEqual(pair.get(app + flag), "true")
+        home = ET.parse(res / "layout/fragment_main_screen.xml").getroot()
+        ids = [v.get(android + "id") for v in home.iter()]
+        self.assertLess(ids.index("@+id/engine"), ids.index("@+id/rates"))
+        self.assertLess(ids.index("@+id/rates"), ids.index("@+id/hardware"))
+        sliders = list(home.iter("is.xyz.mpv.HomeSlider"))
+        self.assertEqual([[v.get(android + "text") for v in slider] for slider in sliders],
+                         [["关闭", "2×", "3×", "4×"], ["NPU", "GPU"]])
+        self.assertFalse({"补帧倍率", "硬件偏好"} & {v.get(android + "text") for v in home.iter()})
         self.assertEqual(controls("pref_general.xml")["save_position"].get(android + "defaultValue"), "true")
         self.assertEqual(set(controls("pref_video.xml")) - {None},
                          {"hardware_decoding", "picture_upscale", "picture_deband"})
