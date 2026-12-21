@@ -185,7 +185,7 @@
     <string name="anvil_auto_summary">GPU 使用运动补偿，画质可能不同。成功补帧后记住该倍率。</string>
     <string name="quality_and_display">画质与显示</string>
     <string name="pref_header_general_summary">播放进度、后台播放、语言与主题</string>
-    <string name="pref_header_video_summary">解码、画面放大与色带处理</string>
+    <string name="pref_header_video_summary">解码、滤镜、画面放大与色带处理</string>
     <string name="pref_header_developer_summary">统计文字、音频焦点与调试</string>
     <string name="upscale_title">画面放大</string>
     <string name="upscale_summary">%1$s。低分辨率视频放大时生效。追求细节可选清晰，掉帧或发热时选省电。</string>

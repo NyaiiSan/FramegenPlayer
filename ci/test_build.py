@@ -143,7 +143,7 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(pair.get(app + flag), "true")
         self.assertEqual(controls("pref_general.xml")["save_position"].get(android + "defaultValue"), "true")
         self.assertEqual(set(controls("pref_video.xml")) - {None},
-                         {"hardware_decoding", "picture_upscale", "picture_deband"})
+                         {"hardware_decoding", "video_grade", "picture_upscale", "picture_deband"})
 
     def test_statistics_labels_and_modes_match(self):
         res = Path(__file__).resolve().parents[1] / "app/src/main/res"

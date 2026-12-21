@@ -11,6 +11,29 @@ import java.io.File
 class VideoGradeTest {
     @get:Rule val cache = TemporaryFolder()
 
+    @Test fun settingsSyncWhilePlayingAndCancelRestoresTheLatestPreference() {
+        val preview = GradePreview(VideoGrade())
+        val input = FrameGenInput(1920, 1080, 24.0, "yuv420p", "bt.1886", "bt.709", false)
+        preview.input = input
+        val amber = VideoGrade(VideoLook.AMBER, 45)
+        preview.sync(amber, editing = false)
+        assertEquals(amber, preview.target)
+        val draft = VideoGrade(VideoLook.MIST, 30)
+        preview.selection = draft
+        val updated = amber.copy(strength = 80)
+        preview.sync(updated, editing = true)
+        assertEquals(draft, preview.target)
+        preview.dismiss()
+        assertEquals(updated, preview.target)
+        preview.input = input.copy(transfer = "pq")
+        preview.sync(draft, editing = false)
+        assertEquals(VideoGrade(), preview.target)
+        preview.input = input
+        assertEquals(draft, preview.target)
+        preview.sync(VideoGrade(), editing = false)
+        assertEquals(VideoGrade(), preview.target)
+    }
+
     @Test fun previewRestoresOnCancelAndTracksSdrWithoutRequiringInterpolation() {
         val input = FrameGenInput(3840, 2160, 60.0, "mediacodec", "bt.1886", "bt.709", false)
         val saved = VideoGrade(VideoLook.SILVER, 85)

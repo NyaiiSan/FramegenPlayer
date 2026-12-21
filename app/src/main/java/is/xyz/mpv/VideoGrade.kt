@@ -25,6 +25,11 @@ internal class GradePreview(private var saved: VideoGrade) {
     val available get() = input?.let { it.ready && !it.hdr } == true
     val target get() = selection.effective(available)
 
+    fun sync(grade: VideoGrade, editing: Boolean) {
+        saved = grade
+        if (!editing) selection = grade
+    }
+
     fun commit(tapped: VideoGrade, loaded: VideoGrade): VideoGrade? {
         if (!available || tapped != target || loaded != tapped) return null
         saved = tapped

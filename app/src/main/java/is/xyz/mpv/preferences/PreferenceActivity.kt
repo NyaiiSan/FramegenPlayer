@@ -20,6 +20,8 @@ import com.google.android.material.color.DynamicColors
 import `is`.xyz.mpv.FrameGen
 import `is`.xyz.mpv.PlaybackStats
 import `is`.xyz.mpv.R
+import `is`.xyz.mpv.VideoLook
+import `is`.xyz.mpv.observeGrade
 
 class PreferenceActivity : AppCompatActivity(),
     PreferenceFragmentCompat.OnPreferenceStartFragmentCallback,
@@ -172,6 +174,18 @@ class PreferenceActivity : AppCompatActivity(),
             if (!prefs.contains("picture_deband")) prefs.edit()
                 .putBoolean("picture_deband", prefs.getString("video_debanding", "") == "gpu").apply()
             setPreferencesFromResource(R.xml.pref_video, rootKey)
+            val filters = requireNotNull(findPreference<Preference>("video_grade"))
+            prefs.observeGrade(this) { grade ->
+                val name = getString(grade.look.title)
+                filters.summary = if (grade.look == VideoLook.ORIGINAL) name
+                    else getString(R.string.grade_summary, name, grade.strength)
+            }
+            filters.setOnPreferenceClickListener {
+                val manager = childFragmentManager
+                if (!manager.isStateSaved && manager.findFragmentByTag(it.key) == null)
+                    VideoGradeDialog().showNow(manager, it.key)
+                true
+            }
             findPreference<ListPreference>("picture_upscale")?.summaryProvider =
                 Preference.SummaryProvider<ListPreference> { getString(R.string.upscale_summary, it.entry) }
         }

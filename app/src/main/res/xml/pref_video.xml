@@ -8,6 +8,9 @@
         android:summary="@string/pref_hardware_decoding_summary"
         android:title="@string/pref_hardware_decoding_title" />
 
+    <Preference android:key="video_grade" android:persistent="false"
+        android:title="@string/video_grade" app:iconSpaceReserved="false" />
+
     <ListPreference android:key="picture_upscale" android:defaultValue=""
         android:title="@string/upscale_title" android:entries="@array/upscale_labels"
         android:entryValues="@array/upscale_values" app:iconSpaceReserved="false" />
