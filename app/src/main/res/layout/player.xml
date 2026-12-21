@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<is.xyz.mpv.PlaybackLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto" android:orientation="vertical"
+    android:background="@android:color/black"
     android:layout_width="match_parent" android:layout_height="match_parent">
 
+    <FrameLayout android:id="@+id/videoStage"
+        android:layout_width="match_parent" android:layout_height="match_parent">
     <is.xyz.mpv.MPVView android:id="@+id/player"
         android:layout_width="match_parent" android:layout_height="match_parent"/>
 
@@ -62,6 +65,8 @@
                     android:layout_height="48dp" android:progressBackgroundTint="#66FFFFFF"
                     android:thumbTint="#FFFFFF" android:progressTint="#FFFFFF" android:contentDescription="播放进度"/>
                 <TextView android:id="@+id/playbackDurationTxt" style="@style/PlayerClock"/>
+                <ImageButton android:id="@+id/rotateBtn" style="@style/PlayerIcon"
+                    android:contentDescription="@string/switch_orientation" app:srcCompat="@drawable/fg_orientation"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/controls_button_group"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
@@ -89,4 +94,8 @@
                 android:background="@drawable/player_pill" android:visibility="gone"/>
         </FrameLayout>
     </FrameLayout>
-</FrameLayout>
+    </FrameLayout>
+    <include android:id="@+id/portraitPanel" layout="@layout/portrait_panel"
+        android:visibility="gone" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1"/>
+</is.xyz.mpv.PlaybackLayout>

@@ -175,7 +175,28 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private var shouldSavePosition = false
 
-    private var autoRotationMode = ""
+    private lateinit var portrait: PortraitPanel
+    private val portraitMode get() = binding.portraitPanel.root.isVisible
+    private val rotatable by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT) }
+    private val rotation = PlaybackRotation()
+    private val applyTilt = Runnable {
+        rotation.settle()?.let { landscape ->
+            if (!lockedUI && !isInMultiWindowMode && !isInPictureInPictureMode)
+                requestAxis(landscape)
+        }
+    }
+    private val tiltListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                val sideways = display?.rotation == Surface.ROTATION_90 || display?.rotation == Surface.ROTATION_270
+                val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                if (rotation.sample(orientation, wide != sideways)) {
+                    eventUiHandler.removeCallbacks(applyTilt)
+                    eventUiHandler.postDelayed(applyTilt, 350)
+                }
+            }
+        }
+    }
 
     private var controlsAtBottom = true
     private var avoidCameraCutout = false
@@ -192,6 +213,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun initListeners() {
         with (binding) {
             backBtn.setOnClickListener { onBackPressedImpl() }
+            rotateBtn.setOnClickListener { cycleOrientation() }
+            portraitPanel.audio.setOnClickListener { cycleAudio() }
+            portraitPanel.subtitles.setOnClickListener { cycleSub() }
+            portraitPanel.decoder.setOnClickListener { pickDecoder() }
+            portraitPanel.manage.setOnClickListener { openPlaylistMenu(pauseForDialog()) }
             queueBtn.setOnClickListener { openPlaylistMenu(pauseForDialog()) }
             fpsBtn.setOnClickListener {
                 statsFPS = !statsFPS
@@ -240,7 +266,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         fun View.paddingInsets() = Insets.of(paddingLeft, paddingTop, paddingRight, paddingBottom)
         val top = binding.topControls.paddingInsets()
         val bottom = binding.controls.paddingInsets()
-        ViewCompat.setOnApplyWindowInsetsListener(binding.outside) { _, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val compact = portraitMode
+            val bars = if (compact) insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            ) else Insets.NONE
+            binding.root.setPadding(bars.left, bars.top, bars.right, 0)
+            binding.portraitPanel.root.setPadding(0, 0, 0, bars.bottom)
             // Bounds are reported in the current rotation. A left/right camera
             // must not inherit the status bar's top inset in landscape.
             val camera = insets.toWindowInsets()?.displayCutout?.let { cutout ->
@@ -260,11 +292,18 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 avoidCutout = avoidCameraCutout
             )
             // Keep both gradients full bleed. Only the interactive content moves.
-            binding.topControls.setPadding(top.left + safe.left, top.top + safe.top,
-                top.right + safe.right, top.bottom)
-            binding.controls.setPadding(bottom.left + safe.left, bottom.top,
-                bottom.right + safe.right, maxOf(bottom.bottom, safe.bottom))
-            binding.cornerOverlays.setPadding(safe.left, safe.top, safe.right, 0)
+            if (compact) {
+                val gap = Utils.convertDp(this, 4f)
+                binding.topControls.setPadding(gap, 0, gap, gap)
+                binding.controls.setPadding(gap, gap, gap, 0)
+                binding.cornerOverlays.setPadding(0, 0, 0, 0)
+            } else {
+                binding.topControls.setPadding(top.left + safe.left, top.top + safe.top,
+                    top.right + safe.right, top.bottom)
+                binding.controls.setPadding(bottom.left + safe.left, bottom.top,
+                    bottom.right + safe.right, maxOf(bottom.bottom, safe.bottom))
+                binding.cornerOverlays.setPadding(safe.left, safe.top, safe.right, 0)
+            }
             insets
         }
 
@@ -277,6 +316,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         addOnMultiWindowModeChangedListener { info ->
             player.multiWindow = info.isInMultiWindowMode
+            updatePlayerLayout(resources.configuration)
         }
     }
 
@@ -297,6 +337,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         BackgroundPlaybackService.createNotificationChannel(this)
 
         binding = PlayerBinding.inflate(layoutInflater)
+        portrait = PortraitPanel(binding.portraitPanel, player)
         setContentView(binding.root)
         if (dynamic && DynamicColors.isDynamicColorAvailable()) {
             val accent = getColor(android.R.color.system_accent1_200)
@@ -318,7 +359,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         // set up initial UI state
         readSettings()
-        onConfigurationChanged(resources.configuration)
         run {
             // edge-to-edge & immersive mode
             WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -331,9 +371,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN))
             binding.topLockBtn.visibility = View.GONE
 
-        binding.fullTitleTextView.isVisible = showMediaTitle
-
-        updateOrientation(true)
+        updatePlayerLayout(resources.configuration)
+        startOrientation()
 
         // Parse the intent
         val filepath = parsePathFromIntent(intent)
@@ -388,6 +427,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         Log.v(TAG, "Exiting.")
 
         gestures.cancel()
+        binding.portraitPanel.queue.adapter = null
         fadeHandler.removeCallbacksAndMessages(null)
         // Suppress any further callbacks
         activityIsForeground = false
@@ -428,6 +468,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
 
         if (intent.action == DirectoryQueue.ACTION) {
+            startOrientation()
             // An explicit directory selection must use playlist-start, even if
             // the old player was kept alive by background playback.
             checkpointDirectory()
@@ -439,6 +480,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             showToast(getString(R.string.notice_file_appended))
             moveTaskToBack(true)
         } else {
+            startOrientation()
             MPVLib.command(arrayOf("loadfile", filepath))
         }
     }
@@ -471,6 +513,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun onPause() {
+        listenForRotation(false)
         gestures.cancel()
         checkpointDirectory()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -552,8 +595,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         this.backgroundPlayMode = getString("background_play", R.string.pref_background_play_default)
         this.noUIPauseMode = getString("no_ui_pause", R.string.pref_no_ui_pause_default)
         this.shouldSavePosition = prefs.getBoolean("save_position", false)
-        if (this.autoRotationMode != "manual") // don't reset
-            this.autoRotationMode = getString("auto_rotation", R.string.pref_auto_rotation_default)
         this.controlsAtBottom = prefs.getBoolean("bottom_controls", true)
         this.showMediaTitle = prefs.getBoolean("display_media_title", true)
         this.useTimeRemaining = prefs.getBoolean("use_time_remaining", false)
@@ -589,8 +630,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     override fun onResume() {
+        listenForRotation(true)
         avoidCameraCutout = getDefaultSharedPreferences(this).getBoolean("avoid_camera_cutout", false)
-        ViewCompat.requestApplyInsets(binding.outside)
+        ViewCompat.requestApplyInsets(binding.root)
         // If we weren't actually in the background (e.g. multi window mode), don't reinitialize stuff
         if (activityIsForeground) {
             super.onResume()
@@ -605,6 +647,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // Init controls to be hidden and view fullscreen
         hideControls()
         readSettings()
+        updatePlayerLayout(resources.configuration)
         restartStats()
 
         activityIsForeground = true
@@ -811,7 +854,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             binding.topControls.visibility = View.VISIBLE
 
             // System bars remain available by swiping from an edge.
-            WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+            syncSystemBars()
         }
 
         // add a new callback to hide the controls once again
@@ -828,8 +871,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         binding.controls.visibility = View.GONE
         binding.topControls.visibility = View.GONE
 
-        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        syncSystemBars()
     }
 
     /** Start fading out the controls */
@@ -901,6 +943,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (lockedUI) {
             if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_DOWN)
                 showUnlockControls()
+            if (portraitMode && ev.y >= binding.videoStage.bottom) return true
             return super.dispatchTouchEvent(ev)
         }
 
@@ -917,12 +960,14 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val groups = arrayOf(binding.transport, binding.controlsButtonGroup, binding.topControls)
         return sequence {
             for (g in groups) {
+                if (g === binding.controlsButtonGroup && portraitMode) continue
                 for (i in 0 until g.childCount) {
                     val view = g.getChildAt(i)
                     if (view.isEnabled && view.isVisible && view.isFocusable)
                         yield(view)
                 }
             }
+            if (binding.rotateBtn.isVisible) yield(binding.rotateBtn)
         }
     }
 
@@ -1049,28 +1094,42 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        updatePlayerLayout(newConfig)
+    }
 
-        ViewCompat.requestApplyInsets(binding.outside)
+    private fun syncSystemBars() {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.isAppearanceLightStatusBars = false
+        bars.isAppearanceLightNavigationBars = portraitMode &&
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+        if (portraitMode) bars.show(WindowInsetsCompat.Type.systemBars())
+        else bars.hide(WindowInsetsCompat.Type.systemBars())
+    }
 
-        // Adjust control margins
+    private fun updatePlayerLayout(config: Configuration, pip: Boolean = isInPictureInPictureMode) {
+        val wide = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val compact = !wide && !pip
+        if (portraitMode != compact) gestures.cancel()
+        binding.portraitPanel.root.isVisible = compact
+        binding.controlsButtonGroup.isVisible = !compact
+        binding.fullTitleTextView.isVisible = !compact && !useAudioUI && showMediaTitle
+        binding.rotateBtn.isVisible = rotatable && !pip && !isInMultiWindowMode
+        binding.rotateBtn.contentDescription = if (wide) "切换到竖屏" else "切换到横屏"
+        binding.rotateBtn.rotation = if (wide) 0f else 90f
         binding.controls.updateLayoutParams<MarginLayoutParams> {
-            bottomMargin = if (!controlsAtBottom) {
-                Utils.convertDp(this@MPVActivity, 60f)
-            } else {
-                0
-            }
-            leftMargin = if (!controlsAtBottom) {
-                Utils.convertDp(this@MPVActivity, if (isLandscape) 60f else 24f)
-            } else {
-                0
-            }
-            rightMargin = leftMargin
+            val margin = if (!controlsAtBottom && wide) Utils.convertDp(this@MPVActivity, 60f) else 0
+            bottomMargin = margin
+            leftMargin = margin
+            rightMargin = margin
         }
+        syncSystemBars()
+        ViewCompat.requestApplyInsets(binding.root)
+        if (compact && playbackHasStarted && activityIsForeground) refreshPortrait(true)
     }
 
     private fun onPiPModeChangedImpl(state: Boolean) {
         Log.v(TAG, "onPiPModeChanged($state)")
+        updatePlayerLayout(resources.configuration, state)
         if (state) {
             gestures.cancel()
             lockedUI = true
@@ -1299,7 +1358,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         dialog = with (playerDialog()) {
             val inflater = LayoutInflater.from(context)
             setView(impl.buildView(inflater))
-            setOnDismissListener { restore() }
+            setOnDismissListener {
+                restore()
+                refreshPortrait()
+            }
             create()
         }
         dialog.show()
@@ -1338,7 +1400,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         dialog = with (playerDialog()) {
             val inflater = LayoutInflater.from(context)
             setView(impl.buildView(inflater))
-            setOnDismissListener { restore() }
+            setOnDismissListener {
+                restore()
+                // Shuffle may reorder the list without changing its size or current index.
+                refreshPortrait(true)
+            }
             create()
         }
         dialog.show()
@@ -1569,6 +1635,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private fun lockUI() {
         gestures.cancel()
+        listenForRotation(false)
         lockedUI = true
         hideControlsFade()
     }
@@ -1576,6 +1643,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun unlockUI() {
         binding.unlockBtn.visibility = View.GONE
         lockedUI = false
+        if (hasWindowFocus()) listenForRotation(true)
         showControls()
     }
 
@@ -1671,12 +1739,13 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 },
                 MenuItem(R.id.advancedBtn) { openAdvancedMenu(restoreState); false },
                 MenuItem(R.id.orientationBtn) {
-                    autoRotationMode = "manual"
                     cycleOrientation()
                     true
                 }
         )
 
+        if (!binding.rotateBtn.isVisible)
+            hiddenButtons.add(R.id.orientationBtn)
         if (!isPlayingAudio)
             hiddenButtons.add(R.id.backgroundBtn)
         if ((MPVLib.getPropertyInt("chapter-list/count") ?: 0) == 0)
@@ -1801,10 +1870,39 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun cycleOrientation() {
-        requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-        else
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (!rotatable || isInMultiWindowMode || isInPictureInPictureMode) return
+        gestures.cancel()
+        eventUiHandler.removeCallbacks(applyTilt)
+        rotation.settle()
+        requestAxis(resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    private fun requestAxis(landscape: Boolean) {
+        requestedOrientation = when {
+            !landscape -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            getDefaultSharedPreferences(this).getBoolean("player_sensor_rotation", true) ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+    }
+
+    private fun startOrientation() {
+        if (!rotatable || isInMultiWindowMode || isInPictureInPictureMode) return
+        rotation.reset()
+        eventUiHandler.removeCallbacks(applyTilt)
+        if (getDefaultSharedPreferences(this).getBoolean("player_start_landscape", false)) requestAxis(true)
+        else requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+    }
+
+    private fun listenForRotation(active: Boolean) {
+        if (!rotatable) return
+        eventUiHandler.removeCallbacks(applyTilt)
+        rotation.reset()
+        val enabled = getDefaultSharedPreferences(this).getBoolean("player_sensor_rotation", true)
+        if (active && !enabled && requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        if (active && enabled && tiltListener.canDetectOrientation()) tiltListener.enable()
+        else tiltListener.disable()
     }
 
     private var documentCallback: ((Uri?) -> Unit)? = null
@@ -1826,7 +1924,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         updatePlaybackPos(psc.positionSec)
         updatePlaybackDuration(psc.durationSec)
         updateAudioUI()
-        updateOrientation()
+        refreshPortrait(true)
         updateMetadataDisplay()
         updateDecoderButton()
         updateSpeedButton()
@@ -1840,7 +1938,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         useAudioUI = audio
         binding.titleTextView.isVisible = audio
         binding.minorTitleTextView.isVisible = audio
-        binding.fullTitleTextView.isVisible = !audio && showMediaTitle
+        binding.fullTitleTextView.isVisible = !portraitMode && !audio && showMediaTitle
+        binding.portraitPanel.decoder.isVisible = !audio
+        binding.portraitPanel.subtitles.isVisible = !audio
         binding.cycleSubsBtn.isVisible = !audio
         binding.cycleDecoderBtn.isVisible = !audio
         binding.toggleVfiBtn.isVisible = !audio
@@ -1850,6 +1950,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun updateMetadataDisplay() {
+        refreshPortrait()
         if (!useAudioUI) {
             if (showMediaTitle)
                 binding.fullTitleTextView.text = psc.meta.formatTitle()
@@ -1873,6 +1974,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun updatePlaybackDuration(duration: Int) {
+        refreshPortrait()
         if (!useTimeRemaining)
             binding.playbackDurationTxt.text = Utils.prettyTime(duration)
         if (!userIsOperatingSeekbar)
@@ -1899,6 +2001,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             else -> "硬件解码"
         }
         binding.cycleDecoderBtn.text = label
+        binding.portraitPanel.decoder.text = label
         binding.cycleDecoderBtn.contentDescription = "当前为$label，点击选择解码方式"
     }
 
@@ -1909,6 +2012,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun updatePlaylistButtons() {
         val plCount = psc.playlistCount
         val plPos = psc.playlistPos
+        portrait.updateQueue(plCount, plPos)
 
         binding.queueBtn.text = if (plCount > 1) "${plPos + 1} / $plCount" else "播放列表"
         binding.queueBtn.contentDescription = "播放列表，当前第 ${plPos + 1} 个，共 $plCount 个"
@@ -1927,33 +2031,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         binding.nextBtn.imageTintList = ColorStateList.valueOf(if (plPos == plCount-1) g else w)
     }
 
-    private fun updateOrientation(initial: Boolean = false) {
-        // screen orientation is fixed (Android TV)
-        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT))
-            return
-
-        if (autoRotationMode != "auto") {
-            if (!initial)
-                return // don't reset at runtime
-            requestedOrientation = when (autoRotationMode) {
-                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
-        if (initial || player.vid == -1)
-            return
-
-        val ratio = player.getVideoAspect()?.toFloat() ?: 0f
-        if (ratio == 0f || ratio in (1f / ASPECT_RATIO_MIN) .. ASPECT_RATIO_MIN) {
-            // video is square, let Android do what it wants
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            return
-        }
-        requestedOrientation = if (ratio > 1f)
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        else
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    private fun refreshPortrait(reload: Boolean = false) {
+        if (!portraitMode || !playbackHasStarted || !activityIsForeground) return
+        binding.root.aspect = player.getVideoAspect() ?: 0.0
+        portrait.updateQueue(psc.playlistCount, psc.playlistPos, reload)
+        portrait.updateMedia(psc.meta.formatTitle(), psc.durationSec, showMediaTitle)
     }
 
     @RequiresApi(26)
@@ -2082,7 +2164,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         when (property) {
             "duration/full" -> updatePlaybackDuration(psc.durationSec)
             "video-params/aspect", "video-params/rotate" -> {
-                updateOrientation()
+                refreshPortrait()
                 updatePiPParams()
             }
         }
@@ -2115,7 +2197,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         when (eventId) {
             MpvEvent.MPV_EVENT_START_FILE -> if (pendingFileReset) resetFileState()
             MpvEvent.MPV_EVENT_VIDEO_RECONFIG, MpvEvent.MPV_EVENT_FILE_LOADED,
-            MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> updateVfi()
+            MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                updateVfi()
+                if (eventId != MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+                    refreshPortrait(eventId == MpvEvent.MPV_EVENT_FILE_LOADED)
+            }
         }
     }
 
@@ -2382,7 +2468,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         // resolution (px) of the thumbnail displayed with playback notification
         private const val THUMB_SIZE = 384
         // smallest aspect ratio that is considered non-square
-        private const val ASPECT_RATIO_MIN = 1.2f // covers 5:4 and up
         // fraction to which audio volume is ducked on loss of audio focus
         private const val AUDIO_FOCUS_DUCKING = 0.5f
         // request codes for invoking other activities
