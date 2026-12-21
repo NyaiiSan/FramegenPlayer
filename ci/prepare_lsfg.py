@@ -32,6 +32,34 @@ def prepare(source, dest):
         model = model.replace(before, after)
     path.write_text(model)
 
+    # Only the in-process video client opts into persistent HVX workers.
+    # Probes and 2x keep the upstream per-dispatch lease policy.
+    def patch(name, before, after):
+        path = dest / name
+        text = path.read_text()
+        if text.count(before) != 1:
+            raise ValueError(f"Unexpected {name} revision at {before}")
+        path.write_text(text.replace(before, after))
+
+    host = "lsfg_npu_local.c"
+    patch("lsfg_npu_local.h", "    int corner;", "    int hold_hvx;\n    int corner;")
+    patch(host, "int corner, map_static, allow_sleep;", "int corner, map_static, allow_sleep, hold_hvx;")
+    patch(host, "s->corner = c->corner;", "s->hold_hvx = c->hold_hvx; s->corner = c->corner;")
+    patch(host, "fo.threads = 0;", "fo.hold_hvx = s->hold_hvx;\n    fo.threads = 0;")
+    # A guessed worker count is unsafe with persistent leases.
+    patch("lsfg_npu_engine.c", "else\n            o.threads = 4;",
+          "else {\n            o.hold_hvx = 0;\n            o.threads = 4;\n        }")
+    # The pinned DSP aliases n-2 to n-1 on the first pair (tf_flow.cpp).
+    patch(host, "s->history < 3 || prev_slot < 0", "s->history < 2 || prev_slot < 0")
+    # DONE has unused t2 fields. Report 19.2 MHz counters separately from
+    # host wait time, including the extra timestamps of 3x/4x.
+    marker = "d->has_motion = (st[TFR_ST_RAN] && (flags & TFG_DO_GENERATE)) ? 1 : 0;"
+    patch(host, marker, marker + """
+    d->t2[0] = (int32_t)st[1];  // TFG_ST_FLOW_TICKS in tf_engine_abi.h
+    d->t2[1] = (int32_t)st[TFG_ST_GEN_TICKS];
+    d->t2[2] = (int32_t)st[TFG_ST_CACHE_TICKS];
+    d->t2[3] = (int32_t)st[TFG_ST_MIP_TICKS];""")
+
 
 if __name__ == "__main__":
     prepare(Path(sys.argv[1]), Path(sys.argv[2]))

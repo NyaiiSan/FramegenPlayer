@@ -101,7 +101,11 @@
 
     <string name="pref_frame_generation_hardware_title">ANVIL frame generation hardware</string>
 
-    <string name="pref_lsfg_hardware_title">LSFG frame generation hardware</string>
+    <string name="pref_lsfg_hardware_2x">LSFG 2× hardware</string>
+    <string name="pref_lsfg_hardware_3x">LSFG 3× hardware</string>
+    <string name="pref_lsfg_hardware_4x">LSFG 4× hardware</string>
+    <string name="pref_lsfg_auto_gpu">Switch to GPU when NPU falls behind</string>
+    <string name="pref_lsfg_auto_gpu_summary">Save the GPU preference for this multiplier across videos once it produces frames. Turn off to keep manual selections.</string>
     <string name="pref_lsfg_flow_title">LSFG motion estimation for 1080p</string>
     <string name="pref_peak_refresh_title">Prefer peak refresh rate during frame generation</string>
     <string name="pref_peak_refresh_summary">Request the highest refresh rate at the current resolution, even at 2×. May increase power use. When off, targets above 60 fps automatically request a suitable high refresh rate.</string>

@@ -130,7 +130,7 @@ class BuildTest(unittest.TestCase):
         by_key = {node.get(android + "key"): node for node in pref}
         for key, entries in {
             "framegen_hardware": "frame_generation_hardware_entries",
-            "framegen_lsfg_hardware": "lsfg_hardware_entries",
+            **{f"framegen_lsfg_hardware_{m}x": "lsfg_hardware_entries" for m in range(2, 5)},
         }.items():
             node = by_key[key]
             self.assertEqual(node.get(android + "defaultValue"), "npu")

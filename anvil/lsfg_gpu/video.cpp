@@ -235,7 +235,7 @@ struct lsfg_gpu {
         // The fence below completes every use before the next call. Mapped
         // buffer contents change, but their addresses and descriptors do not.
         // Re-record warmup into a spare buffer, including after seeks/cuts.
-        const unsigned n = history >= 2 ? generations : 0;
+        const unsigned n = history ? generations : 0;
         const bool warmup = history < lsfg::LSFG_HISTORY_SLOTS;
         const size_t slot = history % period;
         auto cmd = warmup ? commands.back() : commands[slot];

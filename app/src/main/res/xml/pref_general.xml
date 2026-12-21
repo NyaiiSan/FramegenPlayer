@@ -42,10 +42,33 @@
     <ListPreference
         android:defaultValue="npu"
         app:iconSpaceReserved="false"
-        android:key="framegen_lsfg_hardware"
+        android:key="framegen_lsfg_hardware_2x"
         android:entries="@array/lsfg_hardware_entries"
         android:entryValues="@array/frame_generation_hardware_values"
-        android:title="@string/pref_lsfg_hardware_title" />
+        android:title="@string/pref_lsfg_hardware_2x" />
+
+    <ListPreference
+        android:defaultValue="npu"
+        app:iconSpaceReserved="false"
+        android:key="framegen_lsfg_hardware_3x"
+        android:entries="@array/lsfg_hardware_entries"
+        android:entryValues="@array/frame_generation_hardware_values"
+        android:title="@string/pref_lsfg_hardware_3x" />
+
+    <ListPreference
+        android:defaultValue="npu"
+        app:iconSpaceReserved="false"
+        android:key="framegen_lsfg_hardware_4x"
+        android:entries="@array/lsfg_hardware_entries"
+        android:entryValues="@array/frame_generation_hardware_values"
+        android:title="@string/pref_lsfg_hardware_4x" />
+
+    <SwitchPreferenceCompat
+        android:key="framegen_lsfg_auto_gpu"
+        android:defaultValue="true"
+        android:title="@string/pref_lsfg_auto_gpu"
+        android:summary="@string/pref_lsfg_auto_gpu_summary"
+        app:iconSpaceReserved="false" />
 
     <ListPreference
         android:key="framegen_lsfg_flow"

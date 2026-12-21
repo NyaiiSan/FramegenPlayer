@@ -37,7 +37,8 @@ private:
     LsfgImageHistory* inputs{};
 
     std::array<LsfgPass, LSFG_BETA_STAGES> passes;
-    std::array<VkDescriptorSet, LSFG_HISTORY_SLOTS> first_descriptor_sets{};
+    // Extra set for the first valid pair after a cut: [previous, previous, current].
+    std::array<VkDescriptorSet, LSFG_HISTORY_SLOTS + 1> first_descriptor_sets{};
     std::array<VkDescriptorSet, LSFG_BETA_STAGES - 1> descriptor_sets{};
 
     LsfgImagePair temp1;

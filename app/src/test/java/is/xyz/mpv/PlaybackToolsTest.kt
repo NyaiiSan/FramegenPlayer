@@ -127,7 +127,11 @@ class PlaybackToolsTest {
     @Test fun countersUseElapsedTimeAndLabelFallback() {
         val meter = FrameMeter()
         assertEquals("帧率采样中…", meter.sample("0 0 0 1", 10))
-        assertEquals("解码 24   呈现 90 FPS", meter.sample("36 144 135 1", 1510))
+        assertEquals("解码 24   提交 96   呈现 90 FPS", meter.sample("36 144 135 1", 1510))
+        assertEquals("累计丢帧 101", meter.drops(101))
+        assertEquals("丢帧 +0   累计 101", meter.drops(101))
+        assertEquals("丢帧 +3   累计 104", meter.drops(104))
+        assertEquals("累计丢帧 0", meter.drops(0))
         assertEquals("解码 30   提交 60 FPS", meter.sample("66 204 135 0", 2510))
         assertEquals("解码 0   提交 0 FPS", meter.sample("66 204 135 0", 3510))
         meter.reset()

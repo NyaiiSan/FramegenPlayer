@@ -8,6 +8,15 @@
 enum { W = 96, H = 72 };
 int main(void)
 {
+    struct lsfg_budget budget = {0};
+    for (int i = 0; i < 12; ++i)
+        assert(!lsfg_over_budget(&budget, i == 3 ? 192.6 : 11.8, i == 3 ? 186 : 6.3, 1000.0/24));
+    for (int i = 0; i < 12; ++i)
+        assert(!lsfg_over_budget(&budget, 59.2, 15, 1000.0/24));
+    for (int i = 0; i < 12; ++i)
+        assert(lsfg_over_budget(&budget, 59.2, 53.2, 1000.0/24) == (i == 11));
+    for (int i = 0; i < 12; ++i)
+        assert(!lsfg_over_budget(&budget, 59.2, 53.2, 1000.0/15));
     for (int width = 1024; width <= 1536; width += 256) {
         assert(lsfg_flow_width(1280, width) == 1024);
         assert(lsfg_flow_width(1920, width) == width);

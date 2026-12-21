@@ -76,7 +76,11 @@
 
     <string name="pref_frame_generation_hardware_title">ANVIL 补帧硬件</string>
 
-    <string name="pref_lsfg_hardware_title">LSFG 补帧硬件</string>
+    <string name="pref_lsfg_hardware_2x">LSFG 2× 补帧硬件</string>
+    <string name="pref_lsfg_hardware_3x">LSFG 3× 补帧硬件</string>
+    <string name="pref_lsfg_hardware_4x">LSFG 4× 补帧硬件</string>
+    <string name="pref_lsfg_auto_gpu">NPU 持续超时时切换到 GPU</string>
+    <string name="pref_lsfg_auto_gpu_summary">GPU 成功补帧后，全局保存当前倍率的选择。关闭后只按手动设置使用硬件。</string>
     <string name="pref_lsfg_flow_title">LSFG 运动估计精度（1080p）</string>
     <string name="pref_peak_refresh_title">补帧时优先最高刷新率</string>
     <string name="pref_peak_refresh_summary">开启后，2× 等低倍率也会申请当前分辨率下的最高刷新率，可能增加耗电。关闭时，目标超过 60 帧会自动申请合适的高刷模式。</string>

@@ -56,7 +56,7 @@
         <item>画质优先 · 1536 × 864</item>
     </string-array>
     <string-array name="lsfg_hardware_entries">
-        <item>NPU · Hexagon Tier 2（推荐）</item>
+        <item>NPU · Hexagon Tier 2</item>
         <item>GPU · LSFG Vulkan（实验性）</item>
     </string-array>
 </resources>

@@ -45,6 +45,24 @@ internal object FrameGen {
     const val LSFG = "framegen_lsfg"
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
+    const val LSFG_AUTO_GPU = "framegen_lsfg_auto_gpu"
+    fun lsfgKey(mult: Int): String {
+        require(mult in 2..4)
+        return "${LSFG_HARDWARE}_${mult}x"
+    }
+
+    // Migrate before AndroidX inflates ListPreferences and persists XML defaults.
+    fun migrateLsfgHardware(ctx: Context) {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        if (!prefs.contains(LSFG_HARDWARE)) return
+        val old = FrameGenHardware.from(prefs.getString(LSFG_HARDWARE, null))
+        val edit = prefs.edit()
+        for (mult in 2..4) {
+            val key = lsfgKey(mult)
+            if (!prefs.contains(key)) edit.putString(key, old.value)
+        }
+        edit.remove(LSFG_HARDWARE).apply()
+    }
     fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)
         .getString("framegen_lsfg_flow", "1280")) {
         "1024" -> 1024
@@ -61,8 +79,11 @@ internal object FrameGen {
         .getDefaultSharedPreferences(ctx).getString(HARDWARE, FrameGenHardware.NPU.value))
     fun model(ctx: Context) = LsfgModel(if (dll(ctx).isFile)
         PreferenceManager.getDefaultSharedPreferences(ctx).getInt(LSFG_FEATURES, 0) else 0)
-    fun lsfgHardware(ctx: Context) = model(ctx).hardware(FrameGenHardware.from(PreferenceManager
-        .getDefaultSharedPreferences(ctx).getString(LSFG_HARDWARE, FrameGenHardware.NPU.value)))
+    fun lsfgHardware(ctx: Context, mult: Int = multiplier(ctx)): FrameGenHardware {
+        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val value = prefs.getString(lsfgKey(mult.coerceIn(2, 4)), prefs.getString(LSFG_HARDWARE, null))
+        return model(ctx).hardware(FrameGenHardware.from(value))
+    }
 
     private fun probe(ctx: Context, path: String) =
         MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath, flowWidth(ctx))

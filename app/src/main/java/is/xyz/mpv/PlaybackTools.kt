@@ -106,7 +106,18 @@ internal fun seekTarget(position: Double, duration: Double): Double {
 internal class FrameMeter {
     private var previous: List<Long>? = null
     private var sampledAt = 0L
-    fun reset() { previous = null }
+    private var previousDrops: Int? = null
+    fun reset() {
+        previous = null
+        previousDrops = null
+    }
+
+    fun drops(total: Int): String {
+        val old = previousDrops
+        previousDrops = total
+        return if (old == null || total < old) "累计丢帧 $total"
+            else "丢帧 +${total - old}   累计 $total"
+    }
 
     fun sample(data: String?, now: Long): String {
         val counters = data?.split(' ')?.mapNotNull { it.toLongOrNull() }
@@ -120,7 +131,7 @@ internal class FrameMeter {
         sampledAt = now
         if (old == null || elapsed <= 0 || (0..2).any { counters[it] < old[it] }) return "帧率采样中…"
         fun fps(index: Int) = ((counters[index] - old[index]) * 1000.0 / elapsed).roundToInt()
-        val output = if (counters[3] == 1L && old[3] == 1L) "呈现 ${fps(2)}" else "提交 ${fps(1)}"
-        return "解码 ${fps(0)}   $output FPS"
+        val present = if (counters[3] == 1L && old[3] == 1L) "   呈现 ${fps(2)}" else ""
+        return "解码 ${fps(0)}   提交 ${fps(1)}$present FPS"
     }
 }

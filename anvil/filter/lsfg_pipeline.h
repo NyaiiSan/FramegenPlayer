@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Slot schedule shared by the LSFG Tier 2 adapter and host timing tests.
 #pragma once
+#include <stdbool.h>
+
+// Count complete source intervals, not individual generated timestamps.
+// Require two consecutive slow windows with repeated device stalls. A
+// single slow frame, conversion spike or shader warmup must not change prefs.
+struct lsfg_budget {
+    int samples, late;
+    double work, available, wait;
+    bool previous_slow;
+};
+
+static inline bool lsfg_over_budget(struct lsfg_budget *b, double ms, double wait, double interval)
+{
+    b->work += ms;
+    b->wait += wait;
+    b->available += interval;
+    b->late += ms > interval;
+    if (++b->samples < 6) return false;
+    bool slow = b->late >= 3 && b->work > b->available * 1.03 && b->wait > b->work * 0.6;
+    bool switch_gpu = slow && b->previous_slow;
+    *b = (struct lsfg_budget){.previous_slow = slow && !switch_gpu};
+    return switch_gpu;
+}
 
 // All input and flow sizes are 16:9. Keep the original 80% grid at 720p.
 static inline int lsfg_flow_width(int width, int requested)

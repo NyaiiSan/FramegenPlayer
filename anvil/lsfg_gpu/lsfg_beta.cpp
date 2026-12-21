@@ -60,7 +60,7 @@ LsfgBeta::LsfgBeta(const Device& device, const LsfgShaders& shaders, LsfgResourc
     }
 
     std::vector<VkDescriptorSetLayout> layouts;
-    for (size_t i = 0; i < LSFG_HISTORY_SLOTS; ++i) {
+    for (size_t i = 0; i < first_descriptor_sets.size(); ++i) {
         layouts.push_back(passes[0].SetLayout());
     }
     for (size_t i = 1; i < LSFG_BETA_STAGES; ++i) {
@@ -71,21 +71,23 @@ LsfgBeta::LsfgBeta(const Device& device, const LsfgShaders& shaders, LsfgResourc
         AllocateLsfgDescriptorSets(device, descriptor_pool, layouts);
     if (sets.size() != layouts.size()) return;
 
-    for (size_t i = 0; i < LSFG_HISTORY_SLOTS; ++i) {
+    for (size_t i = 0; i < first_descriptor_sets.size(); ++i) {
         first_descriptor_sets[i] = sets[i];
     }
     for (size_t i = 0; i < LSFG_BETA_STAGES - 1; ++i) {
-        descriptor_sets[i] = sets[LSFG_HISTORY_SLOTS + i];
+        descriptor_sets[i] = sets[first_descriptor_sets.size() + i];
     }
 
     const VkSampler sampler = resources.GetSampler();
     const VkSampler border_sampler =
         resources.GetSampler(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_COMPARE_OP_NEVER, true);
 
-    for (size_t i = 0; i < LSFG_HISTORY_SLOTS; ++i) {
-        LsfgDescriptorWriter(first_descriptor_sets[i])
+    for (size_t slot = 0; slot < first_descriptor_sets.size(); ++slot) {
+        const bool seed = slot == LSFG_HISTORY_SLOTS;
+        const size_t i = seed ? 1 : slot;
+        LsfgDescriptorWriter(first_descriptor_sets[slot])
             .AddSampler(border_sampler)
-            .AddSampledImages((*inputs)[(i + 1) % LSFG_HISTORY_SLOTS])
+            .AddSampledImages((*inputs)[seed ? 0 : (i + 1) % LSFG_HISTORY_SLOTS])
             .AddSampledImages((*inputs)[(i + 2) % LSFG_HISTORY_SLOTS])
             .AddSampledImages((*inputs)[i % LSFG_HISTORY_SLOTS])
             .AddStorageImages(temp1)
@@ -126,7 +128,8 @@ void LsfgBeta::Dispatch(VkCommandBuffer cmdbuf, uint64_t frame_count) {
     }
     barriers.ReadToWriteAll(temp1).Build();
 
-    passes[0].Bind(cmdbuf, first_descriptor_sets[frame_count % LSFG_HISTORY_SLOTS]);
+    const size_t slot = frame_count == 1 ? LSFG_HISTORY_SLOTS : frame_count % LSFG_HISTORY_SLOTS;
+    passes[0].Bind(cmdbuf, first_descriptor_sets[slot]);
     vkCmdDispatch(cmdbuf, groups_x, groups_y, 1);
 
     LsfgBarriers(cmdbuf).WriteToReadAll(temp1).ReadToWriteAll(temp2).Build();

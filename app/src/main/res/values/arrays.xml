@@ -193,7 +193,7 @@
         <item>1536</item>
     </string-array>
     <string-array name="lsfg_hardware_entries">
-        <item>NPU · Hexagon Tier 2 (recommended)</item>
+        <item>NPU · Hexagon Tier 2</item>
         <item>GPU · LSFG Vulkan (experimental)</item>
     </string-array>
 </resources>

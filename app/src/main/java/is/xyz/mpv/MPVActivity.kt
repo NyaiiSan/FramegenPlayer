@@ -812,8 +812,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 if (target > 0) "目标 $target fps" else null,
             ).joinToString("   ")
             binding.statsTextView.text = listOfNotNull(
-                meter.sample(data, SystemClock.elapsedRealtime()) + "   丢帧 $drops",
-                info, lsfgTiming, player.refreshDetails(),
+                meter.sample(data, SystemClock.elapsedRealtime()),
+                info, lsfgTiming, player.refreshDetails(), meter.drops(drops),
             ).joinToString("\n")
             fadeHandler.postDelayed(this, 1000)
         }
@@ -1441,6 +1441,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var anvilInstalled = false
     private var anvilFailed = false
     private var lsfgFailed = false
+    private val gpuTrial = LsfgGpuTrial()
     private var activeMult = 1
     private var activeBackend: FrameGenBackend? = null
     private var activeFlowWidth = 0
@@ -1466,13 +1467,25 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             eventUiHandler.post {
                 if (isDestroyed || isFinishing || activeMult == 1) return@post
                 when {
+                    activeBackend == FrameGenBackend.LSFG_NPU &&
+                        text.trim().endsWith("FrameGen: LSFG x$activeMult NPU over-budget") -> {
+                        val prefs = getDefaultSharedPreferences(this@MPVActivity)
+                        if (!pendingFileReset && !player.playbackPaused && holdSpeed == null &&
+                            player.playbackSpeed == 1.0 && FrameGen.multiplier(this@MPVActivity) == activeMult &&
+                            gpuTrial.start(activeMult, FrameGen.model(this@MPVActivity),
+                                prefs.getBoolean(FrameGen.LSFG_AUTO_GPU, true))) updateVfi()
+                    }
                     activeLsfg && text.contains("FrameGen: LSFG x$activeMult timing ") -> {
                         val timings = text.substringAfter(" timing ").trim().split(' ')
+                        if (timings.size >= 8 && timings[7] != (if (activeGpu) "GPU" else "NPU")) return@post
                         if (timings.size >= 2) lsfgTiming = buildString {
                             append("每组补帧 平均 ${timings[0]} ms   峰值 ${timings[1]} ms")
-                            if (timings.size == 6) {
+                            if (timings.size >= 6) {
                                 append("\n输入 ${timings[2]}   等待 ${timings[3]}   输出 ${timings[4]} ms")
-                                if (timings[5] != "0") append("   复用 ${timings[5]}/24")
+                                if (!activeGpu && timings.size >= 12)
+                                    append("\n光流 ${timings[8]}  合成 ${timings[9]}  缓存 ${timings[10]}  缩放 ${timings[11]} ms")
+                                if (timings.size >= 7 && (timings[5] != "0" || timings[6] != "0"))
+                                    append("\n复用 ${timings[5]}/24  切镜跳过 ${timings[6]} 组")
                             }
                         }
                     }
@@ -1481,6 +1494,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                         updateVfi()
                     }
                     activeLsfg && text.contains(if (activeGpu) "LSFG Vulkan: unavailable" else "LSFG Tier 2: unavailable") -> {
+                        if (activeGpu && gpuTrial.finish(activeMult, false)) {
+                            updateVfi()
+                            showToast("GPU 补帧启动失败，已保留 NPU 偏好")
+                            return@post
+                        }
                         val reason = if (activeGpu) "LSFG GPU 不可用，请检查 DLL 着色器和 Vulkan 支持" else "LSFG NPU 不可用"
                         lsfgFailed = true
                         updateVfi()
@@ -1494,6 +1512,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                             else "NPU 补帧不可用，已恢复原帧率")
                     }
                     text.contains("FrameGen: ${if (activeLsfg) "LSFG" else "ANVIL"} x$activeMult emitted=") -> {
+                        if (activeBackend == FrameGenBackend.LSFG_GPU && text.trim().endsWith(" GPU") &&
+                            gpuTrial.finish(activeMult, true)) {
+                            getDefaultSharedPreferences(this@MPVActivity).edit()
+                                .putString(FrameGen.lsfgKey(activeMult), FrameGenHardware.GPU.value).apply()
+                            showToast("NPU 持续超时，已将 LSFG ${activeMult}× 全局设置为 GPU")
+                        }
                         generating = true
                         renderVfi()
                     }
@@ -1507,7 +1531,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val h = MPVLib.getPropertyInt("video-params/h")
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
         val prefs = getDefaultSharedPreferences(this)
-        val lsfgHardware = FrameGen.lsfgHardware(this)
+        val requested = FrameGen.multiplier(this)
+        val lsfgHardware = if (gpuTrial.applies(requested)) FrameGenHardware.GPU else FrameGen.lsfgHardware(this)
         if (seenLsfgHardware != lsfgHardware) {
             seenLsfgHardware = lsfgHardware
             lsfgFailed = false
@@ -1529,7 +1554,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             !lsfg && !requestedGpu && anvilFailed -> "NPU 补帧启动失败，已按原帧率播放"
             else -> null
         }
-        val requested = FrameGen.multiplier(this)
         val input = FrameGenInput(w, h, fps,
             MPVLib.getPropertyString("video-params/pixelformat"),
             MPVLib.getPropertyString("video-params/gamma"),
@@ -1551,8 +1575,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
+        if (!gpuTrial.applies(mult) || backend != FrameGenBackend.LSFG_GPU) gpuTrial.cancel()
         val flowWidth = if (backend?.lsfg == true) FrameGen.flowWidth(this) else 0
         if (mult != activeMult || backend != activeBackend || flowWidth != activeFlowWidth) {
+            meter.reset()
             if (activeBackend != null) MPVLib.command(arrayOf("vf", "remove", "@framegen"))
             activeMult = mult
             activeBackend = backend
@@ -1606,7 +1632,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
         val choices = (1..4).map {
-            val label = if (it == 1) "关闭补帧" else "$it 倍补帧"
+            val label = when {
+                it == 1 -> "关闭补帧"
+                getDefaultSharedPreferences(this).getBoolean(FrameGen.LSFG, false) &&
+                    FrameGen.model(this).usable -> "$it× · ${FrameGen.lsfgHardware(this, it).name}"
+                else -> "$it 倍补帧"
+            }
             if (fps <= 0) label else if (it == 1) "$label     原始 ${fps.roundToInt()} 帧/秒"
             else "$label     目标 ${(fps * it).roundToInt()} 帧/秒"
         }
@@ -2200,6 +2231,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun resetFileState() {
+        gpuTrial.reset()
         pendingFileReset = false
         gestures.cancel()
         meter.reset()

@@ -171,7 +171,8 @@ void LsfgChain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count) {
         }
     }
 
-    beta.Dispatch(cmdbuf, frame_count);
+    // A single image only needs to populate the feature history.
+    if (frame_count) beta.Dispatch(cmdbuf, frame_count);
 }
 
 void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,

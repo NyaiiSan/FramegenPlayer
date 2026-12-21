@@ -137,6 +137,7 @@ class PreferenceActivity : AppCompatActivity(),
 
     class GeneralPreference : PreferenceFragmentCompat() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            FrameGen.migrateLsfgHardware(requireContext())
             setPreferencesFromResource(R.xml.pref_general, rootKey)
             // hide Material You on Android 11 or lower
             preferenceManager.findPreference<Preference>("material_you_theming")?.isVisible =
@@ -151,13 +152,12 @@ class PreferenceActivity : AppCompatActivity(),
 
         private fun refreshFrameGenSummaries() {
             val values = resources.getStringArray(R.array.frame_generation_hardware_values)
-            for ((key, entriesRes) in listOf(
-                FrameGen.HARDWARE to R.array.frame_generation_hardware_entries,
-                FrameGen.LSFG_HARDWARE to R.array.lsfg_hardware_entries,
-            )) {
+            val model = FrameGen.model(requireContext())
+            findPreference<Preference>(FrameGen.LSFG_AUTO_GPU)?.isEnabled = !model.gpuOnly && !model.npuOnly
+            for (key in listOf(FrameGen.HARDWARE) + (2..4).map(FrameGen::lsfgKey)) {
                 val pref = findPreference<ListPreference>(key) ?: continue
-                if (key == FrameGen.LSFG_HARDWARE) {
-                    val model = FrameGen.model(requireContext())
+                val lsfg = key != FrameGen.HARDWARE
+                if (lsfg) {
                     pref.isEnabled = !model.gpuOnly && !model.npuOnly
                     if (!pref.isEnabled) {
                         val hardware = if (model.gpuOnly) "GPU" else "NPU"
@@ -165,7 +165,8 @@ class PreferenceActivity : AppCompatActivity(),
                         continue
                     }
                 }
-                val entries = resources.getStringArray(entriesRes)
+                val entries = resources.getStringArray(if (lsfg) R.array.lsfg_hardware_entries
+                    else R.array.frame_generation_hardware_entries)
                 val label: (String?) -> CharSequence = { value ->
                     entries.getOrElse(values.indexOf(value)) { entries.first() }
                 }

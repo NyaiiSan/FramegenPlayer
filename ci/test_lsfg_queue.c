@@ -45,9 +45,15 @@ static void mp_filter_wakeup(struct mp_filter *f)
     atomic_fetch_add(&wakes, 1);
 }
 static bool mp_pin_in_needs_data(struct mp_pin *p) { return p->requested; }
+static bool mp_pin_out_request_data(struct mp_pin *p)
+{
+    p->requested = true;
+    return p->frame.type != 0;
+}
 static struct mp_frame mp_pin_out_read(struct mp_pin *p)
 {
     struct mp_frame f = p->frame;
+    p->requested = false;
     p->frame = (struct mp_frame){0};
     return f;
 }
@@ -124,10 +130,59 @@ static void wait_for_work(int target)
     assert(atomic_load(&wakes) >= target);
 }
 
+static struct lsfg_queue *stream;
+static atomic_bool finish;
+static void generate_stream(struct mp_filter *f, struct lsfg_batch *b)
+{
+    b->input_number = 42;
+    for (int i = 0; i < f->mult - 2; i++) {
+        b->out[i] = image(i + 1);
+        lsfg_publish(stream, &b->out[i]);
+        assert(!b->out[i]);
+    }
+    while (!atomic_load(&finish)) nanosleep(&(struct timespec){0, 1000000}, NULL);
+    if (b->original.data->id < 0) return; // final RUN failed
+    b->count = f->mult - 1;
+    b->out[b->count - 1] = image(b->count);
+}
+
+static void test_stream(int mult)
+{
+    for (int mode = 0; mode < 3; mode++) {
+        struct mp_pin in = {0}, out = {0};
+        struct mp_filter f = {{&in, &out}, mult};
+        struct lsfg_queue q = {0};
+        stream = &q;
+        atomic_store(&finish, false);
+        int base = atomic_load(&wakes);
+        assert(lsfg_queue_start(&q, &f, generate_stream));
+        in.frame = MAKE_FRAME(MP_FRAME_VIDEO, image(mode == 1 ? -1 : mult));
+        out.requested = true;
+        lsfg_pump(&q);
+        wait_for_work(base + mult - 2);
+        assert(lsfg_pump(&q) && out.frame.data->id == 1 && q.emitted_input == 42);
+        mp_frame_unref(&out.frame);
+        atomic_store(&finish, true);
+        if (mode != 2) {
+            wait_for_work(base + mult - 1);
+            for (int k = 2; k <= mult; k++) {
+                if (mode == 1 && k == mult - 1) continue;
+                out.requested = true;
+                assert(lsfg_pump(&q) == (k < mult));
+                assert(out.frame.data->id == (mode == 1 && k == mult ? -1 : k));
+                mp_frame_unref(&out.frame);
+            }
+        }
+        lsfg_queue_reset(&q, true);
+        assert(!atomic_load(&live));
+    }
+}
+
 int main(void)
 {
     for (int mult = 2; mult <= 4; mult++) {
         test_hold(mult);
+        if (mult > 2) test_stream(mult);
         struct mp_pin in = {0}, out = {0};
         struct mp_filter f = {{&in, &out}, mult};
         struct lsfg_queue q = {0};
@@ -136,6 +191,7 @@ int main(void)
         in.frame = MAKE_FRAME(MP_FRAME_VIDEO, image(0));
         out.requested = true;
         lsfg_pump(&q);
+        assert(in.requested);
         wait_for_work(base + 1);
         in.frame = MAKE_FRAME(MP_FRAME_VIDEO, image(mult));
         lsfg_pump(&q);
@@ -156,6 +212,7 @@ int main(void)
             mp_frame_unref(&out.frame);
         }
         wait_for_work(base + 4);
+        assert(!in.requested);
         out.requested = true;
         lsfg_pump(&q);
         assert(out.frame.type == MP_FRAME_EOF && !atomic_load(&live));

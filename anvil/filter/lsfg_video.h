@@ -8,6 +8,7 @@
 #include "lsfg_pipeline.h"
 #include "lsfg_convert.h"
 #include "lsfg_hold.h"
+#include "lsfg_queue.h"
 #include "lsfg_gpu.h"
 #include "lsfg/lsfg_npu_local.h"
 
@@ -17,6 +18,7 @@ struct lsfg_video {
     const lsfg_npu_rpc *rpc;
     struct lsfg_converter converter;
     struct lsfg_hold hold;
+    struct lsfg_budget budget;
     struct mp_image_pool *outputs;
     int width, height, stride, flow_width;
     uint8_t *pixels[LSFG_SLOTS]; // two inputs alternating, two overlapped outputs
@@ -28,14 +30,16 @@ struct lsfg_video {
     double last_input_ms, last_output_ms, last_rpc_ms, last_dsp_ms;
     int last_overlaps;
     double sum_ms, peak_ms, input_ms, output_ms, wait_ms, dsp_ms;
-    int samples, hits, overlaps;
+    int samples, hits, overlaps, cuts;
+    double flow_ms, synth_ms, cache_ms, mip_ms;
 };
 
 static void lsfg_reset_timings(struct lsfg_video *v)
 {
     v->sum_ms = v->peak_ms = 0;
     v->input_ms = v->output_ms = v->wait_ms = v->dsp_ms = 0;
-    v->samples = v->hits = v->overlaps = 0;
+    v->samples = v->hits = v->overlaps = v->cuts = 0;
+    v->flow_ms = v->synth_ms = v->cache_ms = v->mip_ms = 0;
 }
 
 static void lsfg_release(struct lsfg_video *v)
@@ -135,10 +139,19 @@ static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
     return n;
 }
 
+static void lsfg_timestamp(struct mp_image *out, struct mp_image *prev,
+                           struct mp_image *cur, int k, int mult)
+{
+    out->pts = fg_time(prev->pts, cur->pts, k, mult);
+    out->pkt_duration = (cur->pts - prev->pts) / mult;
+    out->nominal_fps = cur->nominal_fps;
+}
+
 // Returns -1 on refusal, 0 during asynchronous preparation or history warmup.
 // The caller owns every populated output, also on partial failure.
 static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
-                         int mult, struct mp_image **out, int flow)
+                         int mult, struct mp_image **out, int flow,
+                         struct lsfg_queue *queue, struct mp_image *prev)
 {
     double now = lsfg_now_ms();
     v->last_input_ms = v->last_output_ms = v->last_rpc_ms = v->last_dsp_ms = 0;
@@ -146,6 +159,7 @@ static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
     if (!v->client) {
         lsfg_npu_local_config cfg;
         lsfg_npu_local_config_init(&cfg);
+        cfg.hold_hvx = mult >= 3;
         cfg.dsp_dir = getenv("QNN_DIR");
         cfg.params_dir = getenv("FRAMEGEN_LSFG_PARAMS");
         cfg.dll_path = getenv("FRAMEGEN_LSFG_DLL");
@@ -172,7 +186,7 @@ static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
     double mark = lsfg_now_ms();
     if (!lsfg_convert(v, cur, img, true)) return -1;
     v->last_input_ms = lsfg_now_ms() - mark;
-    bool generate = v->history >= 2;
+    bool generate = v->history >= 1;
     int32_t args[TFG_ARGS_N] = {
         [TFG_ARG_PREV_SLOT] = generate ? v->slot[1-cur] : -1,
         [TFG_ARG_CUR_SLOT] = v->slot[cur],
@@ -214,6 +228,12 @@ static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
             }
             mp_image_copy_attributes(converted, img);
             out[pending_k - 1] = converted;
+            // For a stationary triple the cache needs the complete batch.
+            // Otherwise hand off k-1 while Hexagon is still generating k.
+            if (prev && v->hold.equal_pairs < 2) {
+                lsfg_timestamp(converted, prev, img, pending_k, mult);
+                lsfg_publish(queue, &out[pending_k - 1]);
+            }
             v->last_output_ms += lsfg_now_ms() - tc;
             v->last_overlaps++;
         }
@@ -224,7 +244,11 @@ static int lsfg_generate(struct lsfg_video *v, struct mp_image *img,
         v->last_dsp_ms += (done.exec_us[0] + done.exec_us[1]) / 1000.0;
         v->history = done.history;
         if (!generate) return 0;
-        if (!done.has_motion || done.history < 3) return -1;
+        if (!done.has_motion || done.history < 2) return -1;
+        v->flow_ms += done.t2[0] / 19200.0;
+        v->synth_ms += done.t2[1] / 19200.0;
+        v->cache_ms += done.t2[2] / 19200.0;
+        v->mip_ms += done.t2[3] / 19200.0;
         pending_k = k;
         pending_slot = out_slot;
     }

@@ -3155,11 +3155,16 @@ static bool prepare_video(struct mp_filter *f, struct mp_frame *frame)
     return !bypass;
 }
 
-static bool valid_pair(struct mp_image *prev, struct mp_image *mpi)
+static bool adjacent_pair(struct mp_image *prev, struct mp_image *mpi)
 {
     return prev && prev->w == mpi->w && prev->h == mpi->h &&
         mpi->pts != MP_NOPTS_VALUE && prev->pts != MP_NOPTS_VALUE &&
-        mpi->pts > prev->pts && mpi->pts - prev->pts <= 0.1 &&
+        mpi->pts > prev->pts && mpi->pts - prev->pts <= 0.1;
+}
+
+static bool valid_pair(struct mp_image *prev, struct mp_image *mpi)
+{
+    return adjacent_pair(prev, mpi) &&
         !fg_cut(prev->planes[0], prev->stride[0], mpi->planes[0], mpi->stride[0], mpi->w, mpi->h);
 }
 
@@ -3172,12 +3177,15 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     double start = lsfg_now_ms();
     if (b->original.type != MP_FRAME_VIDEO || p->lsfg_failed ||
         !prepare_video(f, &b->original)) {
+        v->budget = (struct lsfg_budget){0};
         mp_image_unrefp(&p->prev);
         lsfg_discontinuity(v);
         return;
     }
     struct mp_image *cur = b->original.data;
+    b->input_number = p->frame_count;
     bool pair = valid_pair(p->prev, cur);
+    if (!pair && adjacent_pair(p->prev, cur)) v->cuts++;
     if (!pair) lsfg_discontinuity(v);
     int flow = lsfg_flow_width(cur->w, p->flow);
     bool reused = pair && lsfg_hold_get(&v->hold, p->prev, cur, p->mult - 1, b->out);
@@ -3185,7 +3193,7 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     int n = p->mult - 1;
     if (!reused)
         n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow)
-                   : lsfg_generate(v, cur, p->mult, b->out, flow);
+                   : lsfg_generate(v, cur, p->mult, b->out, flow, &p->queue, p->prev);
     if (n < 0 || !pair) {
         for (int i = 0; i < 3; ++i) mp_image_unrefp(&b->out[i]);
         if (n < 0) {
@@ -3197,13 +3205,12 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     } else if (n > 0) {
         if (!reused) lsfg_hold_save(&v->hold, n, b->out);
         b->count = n;
-        for (int i = 0; i < n; i++) {
-            b->out[i]->pts = fg_time(p->prev->pts, cur->pts, i + 1, p->mult);
-            b->out[i]->pkt_duration = (cur->pts - p->prev->pts) / p->mult;
-            b->out[i]->nominal_fps = cur->nominal_fps;
-        }
-        b->input_number = p->frame_count;
+        for (int i = 0; i < n; i++)
+            if (b->out[i]) lsfg_timestamp(b->out[i], p->prev, cur, i + 1, p->mult);
         double elapsed = lsfg_now_ms() - start;
+        if (!p->gpu && lsfg_over_budget(&v->budget, elapsed, reused ? 0 : v->last_rpc_ms,
+                                         1000.0 * (cur->pts - p->prev->pts)))
+            MP_INFO(f, "FrameGen: LSFG x%d NPU over-budget\n", p->mult);
         v->input_ms += prepared - start;
         if (reused) {
             v->hits++;
@@ -3218,9 +3225,11 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
         v->peak_ms = fmax(v->peak_ms, elapsed);
         if (++v->samples == 24) {
             double scale = 1.0 / v->samples;
-            MP_INFO(f, "FrameGen: LSFG x%d timing %.1f %.1f %.1f %.1f %.1f %d\n", p->mult,
+            MP_INFO(f, "FrameGen: LSFG x%d timing %.1f %.1f %.1f %.1f %.1f %d %d %s %.1f %.1f %.1f %.1f\n", p->mult,
                     v->sum_ms * scale, v->peak_ms, v->input_ms * scale,
-                    v->wait_ms * scale, v->output_ms * scale, v->hits);
+                    v->wait_ms * scale, v->output_ms * scale, v->hits, v->cuts,
+                    p->gpu ? "GPU" : "NPU", v->flow_ms * scale, v->synth_ms * scale,
+                    v->cache_ms * scale, v->mip_ms * scale);
             MP_INFO(f, "LSFG[%s]: flow=%d total=%.1fms input=%.1f wait=%.1f dsp=%.1f output=%.1f overlapped=%d reused=%d/%d\n",
                     p->gpu ? "Vulkan" : "Hexagon", flow, v->sum_ms * scale,
                     v->input_ms * scale, v->wait_ms * scale, v->dsp_ms * scale,
@@ -3239,8 +3248,8 @@ static void f_process(struct mp_filter *f)
         if (!p->queue.started) {
             mp_pin_transfer_data(f->ppins[1], f->ppins[0]);
         } else if (lsfg_pump(&p->queue) && (++p->emitted == 1 || p->emitted % 60 == 0)) {
-            MP_INFO(f, "FrameGen: LSFG x%d emitted=%d input=%d\n",
-                    p->mult, p->emitted, p->queue.front.input_number);
+            MP_INFO(f, "FrameGen: LSFG x%d emitted=%d input=%d %s\n",
+                    p->mult, p->emitted, p->queue.emitted_input, p->gpu ? "GPU" : "NPU");
         }
         return;
     }
@@ -3390,6 +3399,7 @@ static void f_reset(struct mp_filter *f)
 {
     struct priv *p = f->priv;
     lsfg_queue_reset(&p->queue, false);
+    p->service.budget = (struct lsfg_budget){0};
     lsfg_reset_timings(&p->service);
     // Drain any in-flight HTP work before resetting
     for (int s = 0; s < 2; s++) {

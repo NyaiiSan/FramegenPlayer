@@ -119,7 +119,10 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         screen.settings.setOnClickListener { startActivity(Intent(requireContext(), PreferenceActivity::class.java)) }
         screen.engine.setOnClickListener { selectEngine() }
         screen.rates.addOnButtonCheckedListener { group, id, checked ->
-            if (checked) prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
+            if (checked) {
+                prefs.edit().putInt(FrameGen.MULT, group.indexOfChild(group.findViewById(id)) + 1).apply()
+                refreshEngine()
+            }
         }
         refreshEngine()
         refreshFavorites()
