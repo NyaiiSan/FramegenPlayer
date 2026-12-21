@@ -1,0 +1,15 @@
+<resources>
+    <string name="video_grade">Video filters</string>
+    <string name="grade_apply">Apply</string>
+    <string name="grade_strength">Strength</string>
+    <string name="look_original">Original</string>
+    <string name="look_crimson">Crimson Ink</string>
+    <string name="look_silver">Silver Halide</string>
+    <string name="look_ember">Ember</string>
+    <string name="look_dusk">Blue Hour</string>
+    <string name="look_amber">Amber</string>
+    <string name="look_mist">Petal Mist</string>
+    <string name="grade_hdr">Filters are paused for HDR video.</string>
+    <string name="grade_waiting">Wait for video playback to start.</string>
+    <string name="grade_failure">Could not load filter. Showing original colors.</string>
+</resources>

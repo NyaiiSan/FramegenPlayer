@@ -36,6 +36,9 @@ class BuildTest(unittest.TestCase):
                     b"eglGetFrameTimestampsANDROID Java_is_xyz_mpv_MPVLib_probeLsfg dxbc-translated")
             entries["assets/lsfg/DXVK-LICENSE.md"] = b"test"
             entries["assets/lsfg/libthorflow_skel.so"] = b"dsp"
+            for look in check_apk.GRADES:
+                path = f"assets/grades/{look}.rgb"
+                entries[path] = (Path(__file__).resolve().parents[1] / "app/src/main" / path).read_bytes()
             apk = self.root / f"{group}.apk"
             with patch.object(check_apk, "TARGETS", targets):
                 for missing in (False, True):

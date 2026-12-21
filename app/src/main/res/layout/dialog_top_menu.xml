@@ -11,6 +11,8 @@
         android:scrollbars="vertical" android:clipToPadding="false">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="4dp">
+            <com.google.android.material.button.MaterialButton android:id="@+id/filterBtn" style="@style/PlaybackMenuAction"
+                android:text="@string/video_grade" app:icon="@drawable/fg_palette"/>
             <LinearLayout style="@style/PlaybackMenuRow">
                 <com.google.android.material.button.MaterialButton android:id="@+id/audioBtn" style="@style/PlaybackMenuTile"
                     android:text="@string/menu_add_audio" app:icon="@drawable/ic_audiotrack_black_24dp"/>

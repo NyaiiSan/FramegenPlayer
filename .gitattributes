@@ -9,3 +9,4 @@ gradlew text eol=lf
 *.webp binary
 *.so binary
 *.bin binary
+*.rgb binary
