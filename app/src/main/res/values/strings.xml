@@ -68,7 +68,7 @@
     <string name="pref_header_general_summary">Resume playback, background audio, language and theme</string>
 
     <string name="pref_header_video">Video</string>
-    <string name="pref_header_video_summary">Decoding, upscaling and gradients</string>
+    <string name="pref_header_video_summary">Decoding, filters, upscaling and gradients</string>
 
     <string name="pref_header_ui">User interface</string>
     <string name="pref_header_ui_summary"></string>

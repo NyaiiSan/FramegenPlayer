@@ -90,6 +90,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     // convenience alias
     private val player get() = binding.player
+    private val videoFilters by lazy { VideoFilters(this) }
 
     private val seekBarChangeListener = object : SeekBar.OnSeekBarChangeListener {
         override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
@@ -1490,6 +1491,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
     private val anvilLog = object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
+            if (text.contains("Failed to read LUT data from")) {
+                eventUiHandler.post { if (!isDestroyed && !isFinishing) videoFilters.failed() }
+                return
+            }
             if (text.trim() == "FrameGen: remote queue read failed") {
                 runOnUiThread { showToast("网络视频读取失败，已停止连播。请检查连接后重新打开目录。") }
                 return
@@ -1611,6 +1616,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             MPVLib.getPropertyString("video-params/gamma"),
             MPVLib.getPropertyString("video-params/colormatrix"),
             MPVLib.getPropertyBoolean("video-frame-info/interlaced") == true)
+        videoFilters.onSource(input)
         val option = MPVLib.getPropertyString("hwdec") ?: return
         val plan = vfiDecoder.plan(input, requested > 1, lsfg, option, player.hwdecActive, engineError)
         vfiReason = plan.reason
@@ -1794,6 +1800,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         val hiddenButtons = mutableSetOf<Int>()
         val buttons: MutableList<MenuItem> = mutableListOf(
+                MenuItem(R.id.filterBtn) {
+                    hideControls()
+                    videoFilters.show(restoreState)
+                    false
+                },
                 MenuItem(R.id.audioBtn) { addTrack("audio-add"); false },
                 MenuItem(R.id.subBtn) { addTrack("sub-add"); false },
                 MenuItem(R.id.playlistBtn) {
@@ -1843,6 +1854,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
 
         if (!binding.rotateBtn.isVisible)
             hiddenButtons.add(R.id.orientationBtn)
+        if (useAudioUI)
+            hiddenButtons.add(R.id.filterBtn)
         if (!isPlayingAudio)
             hiddenButtons.add(R.id.backgroundBtn)
         if ((MPVLib.getPropertyInt("chapter-list/count") ?: 0) == 0)
@@ -2276,6 +2289,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun resetFileState() {
+        videoFilters.onSource(null)
         gpuTrial.reset()
         pendingFileReset = false
         gestures.cancel()

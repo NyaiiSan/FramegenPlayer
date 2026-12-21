@@ -163,6 +163,9 @@ internal class MPVView(context: Context, attrs: AttributeSet) : BaseMPVView(cont
 
         // vo: mpv renders via GLES. ANVIL uses Vulkan compute independently.
         setVo("gpu-next")
+        // The reference captures are non-linear RGB. Apply the LUT to RGB,
+        // not to decoder planes (which can be YUV or external textures).
+        MPVLib.setOptionString("lut-type", "native")
 
         val hwdec = FrameGenDecoder.initial(normalDecoder, FrameGen.multiplier(context) > 1)
         // Enable MV export from FFmpeg decoder

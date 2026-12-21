@@ -36,6 +36,9 @@ class BuildTest(unittest.TestCase):
                     b"eglGetFrameTimestampsANDROID Java_is_xyz_mpv_MPVLib_probeLsfg dxbc-translated")
             entries["assets/lsfg/DXVK-LICENSE.md"] = b"test"
             entries["assets/lsfg/libthorflow_skel.so"] = b"dsp"
+            for look in check_apk.GRADES:
+                path = f"assets/grades/{look}.rgb"
+                entries[path] = (Path(__file__).resolve().parents[1] / "app/src/main" / path).read_bytes()
             apk = self.root / f"{group}.apk"
             with patch.object(check_apk, "TARGETS", targets):
                 for missing in (False, True):
@@ -143,7 +146,7 @@ class BuildTest(unittest.TestCase):
         self.assertFalse({"补帧倍率", "硬件偏好"} & {v.get(android + "text") for v in home.iter()})
         self.assertEqual(controls("pref_general.xml")["save_position"].get(android + "defaultValue"), "true")
         self.assertEqual(set(controls("pref_video.xml")) - {None},
-                         {"hardware_decoding", "picture_upscale", "picture_deband"})
+                         {"hardware_decoding", "video_grade", "picture_upscale", "picture_deband"})
 
     def test_statistics_labels_and_modes_match(self):
         res = Path(__file__).resolve().parents[1] / "app/src/main/res"
