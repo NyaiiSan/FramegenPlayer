@@ -2,6 +2,7 @@
 // Local Android smoke test. No model data is exported.
 #include "../anvil/filter/lsfg_gpu.h"
 #include "lsfg_four.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -12,20 +13,46 @@
 
 // Withhold intermediate frames and compare against their actual RGB values.
 // Reference input: exactly 33 consecutive 1920x1080 RGBA8 frames.
-static int compare(const char* dll, const char* path) {
+static int compare(const char* dll, const char* path, bool bench, bool verify) {
     constexpr int w = 1920, h = 1080, bytes = w*h*4;
     std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path, "rb"), fclose);
     if (!file) return 2;
     std::vector<unsigned char> pixels(bytes*33);
     if (fread(pixels.data(), bytes, 33, file.get()) != 33 || fgetc(file.get()) != EOF) return 2;
     for (int version : {4, 3}) for (int mult : {2, 3, 4}) {
+        if (bench && verify && version != 4) continue;
         auto open = version == 4 ? lsfg_gpu_open_fourth : lsfg_gpu_open;
         std::unique_ptr<lsfg_gpu, decltype(&lsfg_gpu_close)> gpu(
             open(dll, w, h, mult, 1280), lsfg_gpu_close);
         if (!gpu) return 4;
+        if (bench) {
+            // Keep the GPU busy. RGB comparisons between submissions can idle
+            // the device long enough to change its clock rate.
+            constexpr unsigned warm = 12, samples = 100;
+            std::vector<double> times;
+            double total = 0;
+            for (unsigned frame = 0; frame <= warm + samples; ++frame) {
+                const unsigned pos = frame * mult % 64;
+                memcpy(lsfg_gpu_pixels(gpu.get(), 0),
+                       pixels.data() + std::min(pos, 64-pos)*bytes, bytes);
+                const auto t = std::chrono::steady_clock::now();
+                int n = lsfg_gpu_run(gpu.get(), frame);
+                const auto dt = std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-t).count();
+                if (n != (frame ? mult-1 : 0)) return 5;
+                if (frame <= warm) continue;
+                total += dt;
+                times.push_back(dt);
+            }
+            std::sort(times.begin(), times.end());
+            printf("LSFG%d x%d groups=%u ms mean=%.3f p50=%.3f p95=%.3f min=%.3f under3=%zu\n",
+                   version, mult, samples, total/samples, times[samples/2-1], times[samples*95/100-1], times.front(),
+                   size_t(std::lower_bound(times.begin(), times.end(), 3.)-times.begin()));
+            if (!verify) continue;
+        }
         int count = 0;
         double elapsed = 0;
-        uint64_t mae = 0, blend = 0, repeat = 0;
+        uint64_t mae = 0, blend = 0, repeat = 0, hash = 0;
         for (int frame = 0; frame*mult < 33; ++frame) {
             const auto* next = pixels.data() + frame*mult*bytes;
             memcpy(lsfg_gpu_pixels(gpu.get(), 0), next, bytes);
@@ -43,6 +70,7 @@ static int compare(const char* dll, const char* path) {
                     if ((x & 3) == 3) continue;
                     int k = y*w*4+x;
                     int mix = (prev[k]*(mult-i) + next[k]*i + mult/2)/mult;
+                    hash = (hash ^ gen[y*pitch+x]) * 1099511628211ull;
                     mae += std::abs(gen[y*pitch+x]-ref[k]);
                     blend += std::abs(mix-ref[k]);
                     repeat += std::abs(prev[k]-ref[k]);
@@ -51,8 +79,9 @@ static int compare(const char* dll, const char* path) {
             }
         }
         const double scale = 1.0/(w*h*3.*count);
-        printf("LSFG%d x%d frames=%d referenceRGB_MAE=%.3f blend=%.3f repeat=%.3f GPU_ms=%.2f\n",
-               version, mult, count, mae*scale, blend*scale, repeat*scale, elapsed*(mult-1)/count);
+        printf("LSFG%d x%d frames=%d referenceRGB_MAE=%.3f blend=%.3f repeat=%.3f GPU_ms=%.2f RGB=%016llx\n",
+               version, mult, count, mae*scale, blend*scale, repeat*scale, elapsed*(mult-1)/count,
+               static_cast<unsigned long long>(hash));
     }
     return 0;
 }
@@ -60,7 +89,10 @@ static int compare(const char* dll, const char* path) {
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     setbuf(stdout, nullptr);
-    if (argc == 4 && !strcmp(argv[2], "--reference")) return compare(argv[1], argv[3]);
+    if (argc == 4 && !strcmp(argv[2], "--reference")) return compare(argv[1], argv[3], false, true);
+    if (argc == 4 && !strcmp(argv[2], "--bench")) return compare(argv[1], argv[3], true, false);
+    // Also covers a seek back to frame zero after sustained playback.
+    if (argc == 4 && !strcmp(argv[2], "--verify4")) return compare(argv[1], argv[3], true, true);
     lsfg::ModuleSet set;
     auto status = lsfg::loadFourth(argv[1], set);
     printf("LSFG 4 %s: %zu modules\n", lsfg::statusName(status), set.modules.size());

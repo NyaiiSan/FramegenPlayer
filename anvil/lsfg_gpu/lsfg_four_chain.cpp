@@ -84,10 +84,17 @@ bool FourthChain::Init(const LsfgShaders& shaders, VkExtent2D extent, VkExtent2D
         size = half(size);
     }
     for (auto& img : extraMips) { make(img, size); size = half(size); }
-    size = half(half(flow));
-    for (auto& bank : scratch) {
-        for (auto& img : bank) make(img, size);
-        size = half(size);
+    auto allocate = [&](auto& banks) {
+        auto dims = half(half(flow));
+        for (auto& bank : banks) {
+            for (auto& img : bank) make(img, dims);
+            dims = half(dims);
+        }
+    };
+    for (auto& w : work) {
+        allocate(w.primary);
+        allocate(w.secondary);
+        allocate(w.confidence);
     }
     return !failed && Schedule(0, targets, generations) && Schedule(1, targets, generations);
 }
@@ -116,11 +123,12 @@ void FourthChain::Add(unsigned id, Images src, Images dst, const Buffer* params)
     if (id == 401) size = half(size);
     if (id == 402) size = src.front()->Extent();
     commands[building].push_back({idx, sets[0], (size.width + spec.x - 1)/spec.x,
-                                               (size.height + spec.y - 1)/spec.y});
+                                               (size.height + spec.y - 1)/spec.y, phase++});
 }
 
 bool FourthChain::Schedule(unsigned cur, const std::array<LsfgImage, 3>& targets, unsigned n) {
     building = cur;
+    phase = 0;
     const unsigned prev = 1 - cur;
     auto range = [](const auto& imgs, unsigned count, unsigned start = 0) {
         Images out;
@@ -131,14 +139,18 @@ bool FourthChain::Schedule(unsigned cur, const std::array<LsfgImage, 3>& targets
     for (unsigned i = 0; i < 7; ++i) mip.push_back(&levels[i].color);
     Add(401, {&input}, mip, &constants[0]);
     Add(402, {&levels[6].color}, {&levels[7].color, &extraMips[0], &extraMips[1]});
-    // Encode the current frame once. The next pair reuses these features.
+    // Encode all levels in six waves. Keep 418's results separate from
+    // 420's outputs at the adjacent level until all their readers finish.
+    auto& scratch = work[0].primary;
+    const unsigned encode = phase;
     for (int i = 7; i >= 0; --i) {
+        phase = encode;
         auto& l = levels[i];
         auto& tmp = scratch[i];
         auto& h = i ? scratch[i-1] : scratch[0];
         auto a = i ? range(h,2) : range(halfTemp,2);
         auto b = i ? range(h,2,2) : range(halfTemp,2,2);
-        auto c = i ? range(h,2,4) : range(fine[cur],2);
+        auto c = i ? range(work[1].primary[i-1],2) : range(fine[cur],2);
         // At the finest scale 418 retains both half-resolution feature pairs.
         Add(416, {&l.color}, a);
         Add(417, a, b);
@@ -157,16 +169,23 @@ bool FourthChain::Schedule(unsigned cur, const std::array<LsfgImage, 3>& targets
 
     // Bidirectional coarse-to-fine estimation. Only the finest three levels
     // have a second motion field. The occlusion pass uses both fields.
+    const unsigned motion = phase;
+    constexpr unsigned primarySteps = 7; // 405–409, 432, 410
     for (int i = 7; i >= 0; --i) {
         auto& l = levels[i];
         auto* coarser = i < 7 ? &levels[i+1] : nullptr;
-        auto& a = scratch[i];
-        auto& b = scratch[i+1];
+        // Both directions and the two fields are independent. Pipeline
+        // confidence for this level with motion for the next finer one.
+        const unsigned start = motion + (levels.size()-1-i)*primarySteps;
         for (unsigned dir = 0; dir < 2; ++dir) {
+            auto& w = work[dir];
             auto pair = range(l.features[prev ^ dir],4);
             auto other = range(l.features[cur ^ dir],4);
             pair.insert(pair.end(), other.begin(), other.end());
             for (unsigned second = 0; second <= unsigned(i < 3); ++second) {
+                phase = start;
+                auto& a = second ? w.secondary[i] : w.primary[i];
+                auto& b = second ? w.secondary[i+1] : w.primary[i+1];
                 auto* prior = second ? (i < 2 ? &coarser->refined[dir] : &zero)
                                      : (coarser ? &coarser->flow[dir] : &zero);
                 auto inputs = pair;
@@ -181,6 +200,9 @@ bool FourthChain::Schedule(unsigned cur, const std::array<LsfgImage, 3>& targets
                 Add(second ? 415 : 410, {&a[0],&a[1],&a[2],&a[3],prior},
                     {second ? &l.refined[dir] : &l.flow[dir]});
             }
+            phase = start + primarySteps;
+            auto& a = w.confidence[i];
+            auto& b = w.confidence[i+1];
             pair.push_back(&l.flow[dir]);
             pair.push_back(i < 3 ? &l.refined[dir] : &zero);
             Add(422, pair, range(a,2));
@@ -195,11 +217,18 @@ bool FourthChain::Schedule(unsigned cur, const std::array<LsfgImage, 3>& targets
     auto& base = levels[0];
     Add(403, {&base.refined[0],&base.refined[1],&base.occlusion[0],&base.occlusion[1]},
         range(warped,2));
-    for (unsigned i = 0; i < n; ++i)
+    const unsigned output = phase;
+    for (unsigned i = 0; i < n; ++i) {
+        phase = output;
         Add(404, {&source[prev],&source[cur],&base.flow[0],&base.flow[1],
                   &base.refined[0],&base.refined[1],&base.weight[0],&base.weight[1],
                   &base.occlusion[0],&base.occlusion[1],&warped[0],&warped[1],&mask},
                   {&targets[i]}, &constants[i]);
+    }
+    auto& list = commands[cur];
+    std::stable_sort(list.begin(), list.end(), [](const Step& a, const Step& b) {
+        return a.phase != b.phase ? a.phase < b.phase : a.index < b.index;
+    });
     return !failed;
 }
 
@@ -221,8 +250,9 @@ void FourthChain::Dispatch(VkCommandBuffer cmd, unsigned history, unsigned n,
     const auto count = history ? list.size() : warmup;
     for (size_t i = 0; i < count; ++i) {
         const auto& step = list[i];
-        sync(cmd);
-        passes[step.index].Bind(cmd, step.set);
+        if (!i || step.phase != list[i-1].phase) sync(cmd);
+        if (!i || step.index != list[i-1].index) passes[step.index].BindPipeline(cmd);
+        passes[step.index].BindSet(cmd, step.set);
         vkCmdDispatch(cmd, step.x, step.y, 1);
     }
     sync(cmd);

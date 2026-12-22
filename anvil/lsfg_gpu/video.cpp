@@ -252,8 +252,8 @@ struct lsfg_gpu {
         // buffer contents change, but their addresses and descriptors do not.
         // Re-record warmup into a spare buffer, including after seeks/cuts.
         const unsigned n = history ? generations : 0;
-        const bool warmup = history < lsfg::LSFG_HISTORY_SLOTS;
-        const size_t slot = history % period;
+        const bool warmup = fourth ? !history : history < lsfg::LSFG_HISTORY_SLOTS;
+        const size_t slot = history % (fourth ? 2 : period);
         auto cmd = warmup ? commands.back() : commands[slot];
         if (warmup || !recorded[slot]) {
             if (!record(cmd, history, n)) return -1;

@@ -18,7 +18,7 @@ private:
     struct Step {
         unsigned index;
         VkDescriptorSet set;
-        unsigned x, y;
+        unsigned x, y, phase;
     };
     using Images = std::vector<const LsfgImage*>;
     bool Schedule(unsigned parity, const std::array<LsfgImage, 3>& targets, unsigned generations);
@@ -40,10 +40,16 @@ private:
     std::array<Level, 8> levels;
     std::array<LsfgImagePair, 2> fine;
     std::array<LsfgImage, 4> halfTemp;
-    std::array<std::array<LsfgImage, 8>, 9> scratch;
+    using Bank = std::array<LsfgImage, 8>;
+    struct Workspace {
+        std::array<Bank, 9> primary;
+        std::array<Bank, 4> secondary;
+        std::array<std::array<LsfgImage, 4>, 9> confidence;
+    };
+    std::array<Workspace, 2> work;
     std::vector<VkImageMemoryBarrier> initial;
     std::array<std::vector<Step>, 2> commands;
-    unsigned building{}, warmup{};
+    unsigned building{}, warmup{}, phase{};
     bool failed{};
 };
 }
