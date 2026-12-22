@@ -110,7 +110,7 @@ class BuildTest(unittest.TestCase):
         for header in ("lsfg_queue.h", "lsfg_color.h", "lsfg_convert.h", "lsfg_hold.h"):
             self.assertEqual((mpv / "video/filter" / header).read_bytes(),
                              (register_filter.SOURCE / header).read_bytes())
-        for name in ("video.cpp", "lsfg_chain.cpp", "lsfg_generate.cpp", "lsfg_dll.cpp"):
+        for name in ("video.cpp", "lsfg_chain.cpp", "lsfg_generate.cpp", "lsfg_dll.cpp", "lsfg_four_chain.cpp"):
             self.assertEqual((mpv / "meson.build").read_text().count("video/lsfg_gpu/" + name), 1)
             self.assertTrue((mpv / "video/lsfg_gpu" / name).is_file())
 

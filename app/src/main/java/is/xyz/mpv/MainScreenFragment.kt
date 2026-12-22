@@ -85,8 +85,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                 refreshEngine()
                 if (uri == null && !recheck && model?.usable == true) return@post
                 val title = when {
-                    recheck && model?.usable == true -> "LSFG 3 检查通过"
-                    model?.usable == true -> "LSFG 3 导入成功"
+                    recheck && model?.usable == true -> "LSFG 检查通过"
+                    model?.usable == true -> "LSFG 导入成功"
                     uri == null -> "已有的 LSFG 模型未通过检查"
                     else -> "无法导入 Lossless.dll"
                 }
@@ -142,7 +142,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         val mult = FrameGen.multiplier(ctx)
         val model = FrameGen.model(ctx)
         val lsfg = prefs.getBoolean(FrameGen.LSFG, false) && model.usable
-        val engine = if (lsfg) "LSFG 3" else "ANVIL"
+        val fourth = lsfg && FrameGen.fourth(ctx, model)
+        val engine = if (fourth) "LSFG 4" else if (lsfg) "LSFG 3" else "ANVIL"
         screen.device.text = if (arch != null) "骁龙 ${arch.label}" else "此安装包未适配本机，请检查骁龙型号和构建选项"
         listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = arch != null }
         screen.engine.isEnabled = arch != null && !checkingModel
@@ -150,7 +151,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         screen.engine.contentDescription = if (checkingModel) screen.engine.text else "选择补帧算法，当前 $engine"
         screen.rates.showChoice(mult - 1)
 
-        val choice = HomeHardware.resolve(mult, lsfg, model, arch != null && !checkingModel) {
+        val choice = HomeHardware.resolve(mult, lsfg, model, arch != null && !checkingModel, fourth) {
             FrameGen.preference(ctx, lsfg, mult)
         }
         screen.hardware.showChoice(choice.selected?.ordinal, choice.key != null)
@@ -162,6 +163,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             mult == 1 -> "补帧已关闭"
             checkingModel -> "正在验证本机模型"
             arch == null -> "当前设备不可用"
+            fourth -> "实验功能 · 仅 GPU · 720p / 1080p SDR"
             lsfg && model.gpuOnly -> "当前模型仅支持 GPU"
             lsfg && model.npuOnly -> "当前模型仅支持 NPU"
             lsfg -> "720p / 1080p SDR"
@@ -179,27 +181,33 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
 
     private fun selectEngine() {
         val ctx = requireContext()
-        val usable = FrameGen.model(ctx).usable
+        val model = FrameGen.model(ctx)
         val installed = Elite.available(ctx) != null && FrameGen.dll(ctx).isFile
-        val choices = if (installed)
-            arrayOf("ANVIL", if (usable) "LSFG 3" else "重新检查已有的 Lossless.dll",
-                "更换 Lossless.dll", "删除 DLL 和模型缓存")
-        else arrayOf("ANVIL", "导入 Lossless.dll 使用 LSFG 3")
-        dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧算法").setItems(choices) { _, i ->
+        val choices = mutableListOf("ANVIL")
+        fun option(show: Boolean, label: String): Int {
+            if (!show) return -1
+            choices.add(label)
+            return choices.lastIndex
+        }
+        val third = option(installed && model.third, "LSFG 3")
+        val fourth = option(installed && model.fourthGpu, "LSFG 4（实验）")
+        val check = option(installed && (!model.usable || model.fourthCandidate && !model.fourthGpu),
+            "重新检查已有的 Lossless.dll")
+        choices.add(if (installed) "更换 Lossless.dll" else "导入 Lossless.dll 使用 LSFG")
+        val remove = option(installed, "删除 DLL 和模型缓存")
+        dialog = MaterialAlertDialogBuilder(ctx).setTitle("补帧算法").setItems(choices.toTypedArray()) { _, i ->
             when {
                 i == 0 -> {
                     prefs.edit().putBoolean(FrameGen.LSFG, false).apply()
                     refreshEngine()
                 }
-                i == 1 && installed -> {
-                    if (!usable) {
-                        checkModel(recheck = true)
-                        return@setItems
-                    }
-                    prefs.edit().putBoolean(FrameGen.LSFG, true).apply()
+                i == check -> checkModel(recheck = true)
+                i == third || i == fourth -> {
+                    prefs.edit().putBoolean(FrameGen.LSFG, true)
+                        .putBoolean(FrameGen.FOURTH, i == fourth).apply()
                     refreshEngine()
                 }
-                i == 3 -> {
+                i == remove -> {
                     dialog = MaterialAlertDialogBuilder(ctx).setTitle("删除 LSFG 数据？")
                         .setMessage("删除应用内的 DLL 副本和模型缓存，切换回 ANVIL。")
                         .setNegativeButton("取消", null).setPositiveButton("删除") { _, _ ->
@@ -215,7 +223,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                         }.show()
                 }
                 else -> dialog = MaterialAlertDialogBuilder(ctx).setTitle("导入 LSFG 模型")
-                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。播放器会在本机检查 LSFG 3 模型，试着初始化 NPU 和 GPU。至少一项通过后才会替换原文件。暂不支持 LSFG 4 补帧。")
+                    .setMessage("请选择你自己拥有且来源可信的 Lossless.dll。播放器会在本机检查 LSFG 3 和 LSFG 4（实验，仅 GPU）。首次编译可能需要几十秒，至少一项通过后才会替换原文件。")
                     .setNegativeButton("取消", null).setPositiveButton("选择文件") { _, _ ->
                         dllPicker.launch(arrayOf("*/*"))
                     }.show()

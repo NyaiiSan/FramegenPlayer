@@ -57,6 +57,7 @@ DllStatus loadModules(const std::string& dllPath, ModuleSet& set, bool fp16);
 enum DllFeatures {
     Gpu = 1, NpuCandidate = 2, FourthGenerationCandidate = 4, Translated = 8,
     GpuInitFailed = 16, NpuInitFailed = 32,
+    FourthGpu = 64, FourthInitFailed = 128,
 };
 unsigned inspectDll(const std::string& path);
 void clearTranslationCache();

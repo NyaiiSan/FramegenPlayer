@@ -17,7 +17,7 @@ class LsfgShaders {
 public:
     LsfgShaders() = default;
     LsfgShaders(const Device& device, const std::string& dll_path,
-                bool fp16, bool supportsDxbc);
+                bool fp16, bool supportsDxbc, bool fourth = false);
     ~LsfgShaders();
 
     LsfgShaders(const LsfgShaders&) = delete;

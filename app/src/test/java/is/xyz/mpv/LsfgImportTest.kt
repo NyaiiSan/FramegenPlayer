@@ -10,6 +10,27 @@ class LsfgImportTest {
     @get:Rule val folder = TemporaryFolder()
     private val image = ByteArray(1024).apply { this[0] = 77; this[1] = 90 }
 
+    @Test fun fourthRequiresDeviceProbeAndKeepsThirdHardwarePreferences() {
+        val mixed = LsfgModel(3 or 4 or 64)
+        assertTrue(mixed.useFourth(true))
+        assertFalse(mixed.useFourth(false))
+        assertFalse(LsfgModel(3 or 4 or 128).useFourth(true))
+        assertFalse(LsfgModel(64).usable)
+        val only = FrameGen.stageDll(folder.newFile("mixed.dll"), image.inputStream()) { 4 or 64 }
+        assertTrue(only.usable && only.useFourth(false))
+        for (n in 2..4) {
+            val locked = HomeHardware.resolve(n, true, mixed, true, true) { error("read LSFG 3 choice") }
+            assertEquals(FrameGenHardware.GPU, locked.selected)
+            assertNull(locked.key)
+            val backend = FrameGenRouting.select(FrameGenHardware.NPU, FrameGenHardware.NPU,
+                true, true, fourth = true)
+            assertEquals(FrameGenBackend.LSFG4_GPU, backend)
+            assertEquals("@framegen:anvil=mult=$n:lsfg=yes:gpu=yes:fourth=yes:flow=1280", backend.filter(n))
+            assertEquals(FrameGenBackend.ANVIL_NPU, FrameGenRouting.select(
+                FrameGenHardware.NPU, FrameGenHardware.GPU, true, true, lsfgFailed = true, fourth = true))
+        }
+    }
+
     @Test fun rejectsUnknownOrFourthOnlyWithoutReplacingWorkingFile() {
         val dst = folder.newFile("Lossless.dll").apply { writeText("old") }
         for (flags in listOf(0, 4, 16, 32, 16 or 32 or 4 or 8)) {

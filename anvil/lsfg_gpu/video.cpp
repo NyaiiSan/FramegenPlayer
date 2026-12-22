@@ -2,6 +2,7 @@
 // Offscreen video adapter for the DroidDeck LSFG shader chain.
 #include "../filter/lsfg_gpu.h"
 #include "lsfg_chain.hpp"
+#include "lsfg_four_chain.hpp"
 #include "lsfg_shaders.hpp"
 #include <memory>
 #include <numeric>
@@ -27,6 +28,7 @@ struct lsfg_gpu {
     VkExtent2D extent{};
     lsfg::Device owner;
     std::unique_ptr<lsfg::LsfgChain> chain;
+    std::unique_ptr<lsfg::FourthChain> fourth;
     std::array<lsfg::LsfgImage, 3> targets;
     std::array<Plane, 4> planes{};
     unsigned generations{};
@@ -36,6 +38,7 @@ struct lsfg_gpu {
         if (device) {
             vkDeviceWaitIdle(device);
             chain.reset();
+            fourth.reset();
             targets = {};
             for (auto &p : planes) {
                 if (p.data) vkUnmapMemory(device, p.memory);
@@ -87,7 +90,7 @@ struct lsfg_gpu {
         return true;
     }
 
-    bool init(const char *dll, uint32_t flow_width) {
+    bool init(const char *dll, uint32_t flow_width, bool useFourth) {
         VkApplicationInfo app{};
         app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.apiVersion = VK_API_VERSION_1_3;
@@ -124,6 +127,11 @@ struct lsfg_gpu {
         VkPhysicalDeviceVulkan13Features use13{};
         use13.sType = f13.sType;
         use13.maintenance4 = f13.maintenance4;
+        if (useFourth) {
+            if (!f13.robustImageAccess || props.limits.maxComputeWorkGroupInvocations < 1024 ||
+                props.limits.maxPerStageDescriptorStorageImages < 8) return false;
+            use13.robustImageAccess = VK_TRUE;
+        }
         VkPhysicalDeviceVulkan12Features use12{};
         use12.sType = f12.sType;
         use12.pNext = &use13;
@@ -170,19 +178,26 @@ struct lsfg_gpu {
         if (vkCreateFence(device, &fi, nullptr, &fence)) return false;
 
         lsfg::LsfgShaders shaders(owner, dll, f12.shaderFloat16,
-            use12.vulkanMemoryModel && enabled.shaderStorageImageWriteWithoutFormat);
+            use12.vulkanMemoryModel && enabled.shaderStorageImageWriteWithoutFormat, useFourth);
         if (!shaders.IsValid()) return false;
         const VkExtent2D flow{flow_width, flow_width * 9 / 16};
-        chain = std::make_unique<lsfg::LsfgChain>(owner, shaders, extent, lsfg::LSFG_DEFAULT_FORMAT,
-                                                  float(flow_width) / extent.width, flow);
-        if (!chain->Valid() || !allocate(planes[0], true)) return false;
+        if (!useFourth) {
+            chain = std::make_unique<lsfg::LsfgChain>(owner, shaders, extent, lsfg::LSFG_DEFAULT_FORMAT,
+                                                      float(flow_width) / extent.width, flow);
+            if (!chain->Valid()) return false;
+        }
+        if (!allocate(planes[0], true)) return false;
         direct = mapTargets();
         for (unsigned i = 0; i < generations; ++i) {
             if (!direct) {
                 targets[i] = lsfg::LsfgImage(owner, extent);
                 if (!targets[i].Valid() || !allocate(planes[i + 1], false)) return false;
             }
-            chain->SetTarget(owner, generations, i, i, targets[i].View());
+            if (chain) chain->SetTarget(owner, generations, i, i, targets[i].View());
+        }
+        if (useFourth) {
+            fourth = std::make_unique<lsfg::FourthChain>(owner);
+            return fourth->Init(shaders, extent, flow, targets, generations);
         }
         return true;
     }
@@ -191,7 +206,7 @@ struct lsfg_gpu {
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         if (vkBeginCommandBuffer(cmd, &begin)) return false;
-        auto &input = chain->Input(history);
+        auto &input = fourth ? fourth->Input() : chain->Input(history);
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.imageExtent = {extent.width, extent.height, 1};
@@ -214,10 +229,11 @@ struct lsfg_gpu {
                              0, 0, nullptr, 0, nullptr, 1, &upload);
         input.SetLayout(upload.newLayout);
         // Refill temporal history after seeking or a scene cut before emitting any frames.
-        chain->DispatchShared(cmd, history);
+        if (fourth) fourth->Dispatch(cmd, history, n, targets);
+        else chain->DispatchShared(cmd, history);
         for (unsigned i = 0; i < n; ++i) {
             auto image = targets[i].Handle();
-            chain->DispatchGeneration(cmd, history, n, i, i, image, extent);
+            if (chain) chain->DispatchGeneration(cmd, history, n, i, i, image, extent);
             if (!direct)
                 vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_GENERAL, planes[i + 1].buffer, 1, &region);
         }
@@ -254,18 +270,24 @@ struct lsfg_gpu {
     }
 };
 
-lsfg_gpu *lsfg_gpu_open(const char *dll, int w, int h, int mult, int flow_width) {
+static lsfg_gpu *openGpu(const char *dll, int w, int h, int mult, int flow_width, bool fourth) {
     if (!dll || mult < 2 || mult > 4 || !((w == 1280 && h == 720) || (w == 1920 && h == 1080)))
         return nullptr;
     try {
         auto g = std::make_unique<lsfg_gpu>();
         g->extent = {uint32_t(w), uint32_t(h)};
         g->generations = mult - 1;
-        if (g->init(dll, flow_width)) return g.release();
+        if (g->init(dll, flow_width, fourth)) return g.release();
     } catch (...) {}
     return nullptr;
 }
 
+lsfg_gpu *lsfg_gpu_open(const char *dll, int w, int h, int mult, int flow_width) {
+    return openGpu(dll, w, h, mult, flow_width, false);
+}
+lsfg_gpu *lsfg_gpu_open_fourth(const char *dll, int w, int h, int mult, int flow_width) {
+    return openGpu(dll, w, h, mult, flow_width, true);
+}
 void lsfg_gpu_close(lsfg_gpu *gpu) { delete gpu; }
 uint8_t *lsfg_gpu_pixels(lsfg_gpu *gpu, int slot) {
     if (slot && gpu->direct) return const_cast<uint8_t *>(gpu->targets[slot-1].LinearHostData());

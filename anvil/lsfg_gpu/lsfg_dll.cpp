@@ -2,6 +2,7 @@
 
 #include "lsfg_dll.h"
 #include "lsfg_dxbc.h"
+#include "lsfg_four.h"
 #include "lsfg_npu_params.h"
 
 #include <fcntl.h>
@@ -490,6 +491,34 @@ DllStatus loadModules(const std::string& dllPath, ModuleSet& set, bool fp16) {
     ResourceTable t{};
     const auto status = parseResources(img, t);
     return status == DllStatus::Ok ? buildSet(t, set, fp16) : status;
+}
+
+DllStatus loadFourth(const std::string& path, ModuleSet& out) {
+    out = {};
+    PeImage img;
+    ResourceTable t{};
+    if (!img.open(path)) return DllStatus::NotInstalled;
+    const auto status = parseResources(img, t);
+    if (status != DllStatus::Ok) return status;
+    ModuleSet result;
+    result.variant = Variant::DxbcTranslated;
+    size_t total = 0;
+    for (unsigned i = 0; i < fourthCount; ++i) {
+        const auto& pass = fourthPasses[i];
+        const unsigned id = 401 + i;
+        total += t.size[id];
+        if (total > 8 * 1024 * 1024 ||
+            !isComputeDxbc(t.data[id], t.size[id], pass.x, pass.y))
+            return DllStatus::MissingShaders;
+        Module m{id, {}};
+        DxbcLayout layout{};
+        if (!translateDxbc(t.data[id], t.size[id], m.words, &layout) ||
+            layout != pass.layout || !prepareSpirv(m.words))
+            return DllStatus::TranslationFailed;
+        result.modules.push_back(std::move(m));
+    }
+    out = std::move(result);
+    return DllStatus::Ok;
 }
 
 unsigned inspectDll(const std::string& path) {

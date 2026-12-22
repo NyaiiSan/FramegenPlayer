@@ -2159,13 +2159,13 @@ static void qnn_cleanup(struct qnn_state *q)
 // Section 8: Filter state and workspace
 // ====================================================================
 
-struct fg_opts { int mult, flow; bool lsfg; bool gpu; };
+struct fg_opts { int mult, flow; bool lsfg; bool gpu; bool fourth; };
 
 struct priv {
     int mult, emitted;
     double inference_ms;
     bool lsfg;
-    bool gpu, lsfg_failed;
+    bool gpu, lsfg_failed, fourth;
     struct lsfg_video service;
     struct lsfg_queue queue;
     int flow;
@@ -2843,11 +2843,12 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     if (!pair && adjacent_pair(p->prev, cur)) v->cuts++;
     if (!pair) lsfg_discontinuity(v);
     int flow = lsfg_flow_width(cur->w, p->flow);
-    bool reused = pair && lsfg_hold_get(&v->hold, p->prev, cur, p->mult - 1, b->out);
+    // LSFG 4 updates a recurrent mask even on repeated source frames.
+    bool reused = !p->fourth && pair && lsfg_hold_get(&v->hold, p->prev, cur, p->mult - 1, b->out);
     double prepared = lsfg_now_ms();
     int n = p->mult - 1;
     if (!reused)
-        n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow)
+        n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow, p->fourth)
                    : lsfg_generate(v, cur, p->mult, b->out, flow, &p->queue, p->prev);
     if (n < 0 || !pair) {
         for (int i = 0; i < 3; ++i) mp_image_unrefp(&b->out[i]);
@@ -2858,7 +2859,7 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
                     p->gpu ? "Vulkan" : "Tier 2");
         }
     } else if (n > 0) {
-        if (!reused) lsfg_hold_save(&v->hold, n, b->out);
+        if (!p->fourth && !reused) lsfg_hold_save(&v->hold, n, b->out);
         b->count = n;
         for (int i = 0; i < n; i++)
             if (b->out[i]) lsfg_timestamp(b->out[i], p->prev, cur, i + 1, p->mult);
@@ -3073,6 +3074,8 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     p->flow = opts->flow;
     p->lsfg = opts->lsfg;
     p->gpu = opts->gpu;
+    p->fourth = opts->fourth && p->lsfg && p->gpu;
+    if (p->fourth) MP_INFO(f, "FrameGen: LSFG 4 GPU experimental\n");
     talloc_free(options);
 
 
@@ -3102,6 +3105,7 @@ static const m_option_t fg_fields[] = {
     {"flow", OPT_INT(flow), M_RANGE(1024, 1536)},
     {"lsfg", OPT_BOOL(lsfg)},
     {"gpu", OPT_BOOL(gpu)},
+    {"fourth", OPT_BOOL(fourth)},
     {0}
 };
 

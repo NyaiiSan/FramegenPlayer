@@ -34,11 +34,16 @@ internal enum class FrameGenBackend(val lsfg: Boolean, val gpu: Boolean) {
     ANVIL_NPU(false, false),
     ANVIL_GPU(false, true),
     LSFG_NPU(true, false),
-    LSFG_GPU(true, true);
+    LSFG_GPU(true, true),
+    LSFG4_GPU(true, true);
 
     fun filter(mult: Int, flowWidth: Int = 1280): String {
         require(mult in 2..4)
-        val flow = if (lsfg) ":flow=$flowWidth" else ""
+        val flow = when {
+            this == LSFG4_GPU -> ":fourth=yes:flow=$flowWidth"
+            lsfg -> ":flow=$flowWidth"
+            else -> ""
+        }
         return "@framegen:anvil=mult=$mult:lsfg=${if (lsfg) "yes" else "no"}:gpu=${if (gpu) "yes" else "no"}$flow"
     }
 }
@@ -54,9 +59,11 @@ internal object FrameGenRouting {
         lsfgEnabled: Boolean,
         lsfgDllInstalled: Boolean,
         lsfgFailed: Boolean = false,
+        fourth: Boolean = false,
     ): FrameGenBackend {
         val lsfgSelected = lsfgEnabled && lsfgDllInstalled && !lsfgFailed
         return when {
+            lsfgSelected && fourth -> FrameGenBackend.LSFG4_GPU
             lsfgSelected && lsfgHardware == FrameGenHardware.GPU -> FrameGenBackend.LSFG_GPU
             lsfgSelected -> FrameGenBackend.LSFG_NPU
             anvilHardware == FrameGenHardware.GPU -> FrameGenBackend.ANVIL_GPU

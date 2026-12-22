@@ -38,6 +38,12 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> compiled;
     assert(isComputeDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), 8));
     assert(!isComputeDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), 16));
+    assert(!isComputeDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), 8, 4));
+    auto rectangular = std::vector<uint32_t>(std::begin(cs), std::end(cs));
+    rectangular[15] = 4;
+    const auto* rect = reinterpret_cast<const uint8_t*>(rectangular.data());
+    assert(isComputeDxbc(rect, sizeof(cs), 8, 4));
+    assert(!isComputeDxbc(rect, sizeof(cs), 8));
     assert(translateDxbc(reinterpret_cast<const uint8_t*>(cs), sizeof(cs), compiled));
     assert(prepareSpirv(compiled));
     ModuleSet set;
@@ -57,6 +63,7 @@ int main(int argc, char** argv) {
     table.size[kShaderMipmaps] = 0;
     assert(buildSet(table, set, false) == DllStatus::MissingShaders);
     assert(loadModules("", set, true) == DllStatus::NotInstalled);
+    assert(loadFourth("", set) == DllStatus::NotInstalled && set.modules.empty());
     if (argc != 2) return 0;
     // Optional developer check, local file only. CI uses synthetic data only.
     const auto flags = inspectDll(argv[1]);
@@ -74,6 +81,11 @@ int main(int argc, char** argv) {
     for (auto c : caps) printf(" %u", c);
     puts("");
     if (flags & FourthGenerationCandidate) {
+        ModuleSet fourth;
+        const auto fourthStatus = loadFourth(argv[1], fourth);
+        printf("LSFG 4 layout: %s, modules=%zu\n", statusName(fourthStatus), fourth.modules.size());
+        if (fourthStatus == DllStatus::Ok)
+            assert(fourth.modules.size() == fourthCount && !fourth.complete() && fourth.find(404));
         PeImage img;
         ResourceTable t{};
         if (!img.open(argv[1]) || parseResources(img, t) != DllStatus::Ok) return 2;

@@ -58,6 +58,11 @@ Java_is_xyz_mpv_MPVLib_probeLsfg(JNIEnv* env, jobject, jstring path, jstring dsp
             if (!gpu) result = (result & ~lsfg::Gpu) | lsfg::GpuInitFailed;
             lsfg_gpu_close(gpu);
         }
+        if (result & lsfg::FourthGenerationCandidate) {
+            auto* gpu = lsfg_gpu_open_fourth(name, 1920, 1080, 2, flow);
+            result |= gpu ? lsfg::FourthGpu : lsfg::FourthInitFailed;
+            lsfg_gpu_close(gpu);
+        }
     } catch (...) {
         result = 0;
     }

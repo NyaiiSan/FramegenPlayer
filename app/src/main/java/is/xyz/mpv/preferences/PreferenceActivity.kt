@@ -160,6 +160,7 @@ class PreferenceActivity : AppCompatActivity(),
             enabled.isEnabled = model.usable
             enabled.summary = when {
                 !model.usable -> getString(R.string.import_lsfg_first)
+                FrameGen.fourth(requireContext(), model) -> "LSFG 4 · GPU"
                 model.gpuOnly || model.npuOnly -> getString(R.string.lsfg_only,
                     if (model.gpuOnly) "GPU" else "NPU")
                 else -> getString(R.string.use_lsfg_summary)

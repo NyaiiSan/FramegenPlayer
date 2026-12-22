@@ -99,7 +99,7 @@
 
 
     <string name="pref_lsfg_auto_gpu_summary">Keep the same motion resolution and save this multiplier after successful GPU output.</string>
-    <string name="pref_lsfg_flow_title">LSFG 3 motion resolution</string>
+    <string name="pref_lsfg_flow_title">LSFG motion resolution</string>
     <string name="pref_peak_refresh_title">Prefer peak refresh rate during frame generation</string>
     <string name="pref_peak_refresh_summary">Request the highest refresh rate at the current resolution, even at 2×. May increase power use. When off, targets above 60 fps automatically request a suitable high refresh rate.</string>
 
@@ -224,7 +224,7 @@
     <string name="framegen_repository" translatable="false">https://github.com/NyaiiSan/FramegenPlayer</string>
     <string name="fg_settings">Frame generation</string>
     <string name="fg_settings_summary">Engine, automatic switching, quality and refresh rate</string>
-    <string name="use_lsfg">Use LSFG 3</string>
+    <string name="use_lsfg">Use LSFG</string>
     <string name="use_lsfg_summary">Turn off to use built-in ANVIL. Choose hardware for each multiplier on the home screen.</string>
     <string name="lsfg_only">Only %1$s is supported by this model. Other preferences are retained.</string>
     <string name="import_lsfg_first">Using ANVIL. Import and verify Lossless.dll from the engine menu on the home screen first.</string>

@@ -4,6 +4,7 @@
 #include "lsfg_shaders.hpp"
 #include "lsfg_common.hpp"
 #include "lsfg_dll.h"
+#include "lsfg_four.h"
 
 #include <android/log.h>
 
@@ -14,10 +15,10 @@
 namespace lsfg {
 
 LsfgShaders::LsfgShaders(const Device& device_, const std::string& dll_path,
-                         bool fp16, bool supportsDxbc)
+                         bool fp16, bool supportsDxbc, bool fourth)
     : device{device_.Handle()} {
     ModuleSet set;
-    const DllStatus status = loadModules(dll_path, set, fp16);
+    const DllStatus status = fourth ? loadFourth(dll_path, set) : loadModules(dll_path, set, fp16);
     if (status != DllStatus::Ok) {
         SHADER_LOGE("DLL shaders unavailable (%s)", statusName(status));
         return;
@@ -43,12 +44,13 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& dll_path,
         modules.emplace(module.id, handle);
     }
 
-    valid = modules.size() == kShaderCount;
+    const unsigned expected = fourth ? fourthCount : kShaderCount;
+    valid = modules.size() == expected;
     if (valid) {
         SHADER_LOGI("Created %zu LSFG shader modules, variant=%s", modules.size(),
                     variantName(set.variant));
     } else {
-        SHADER_LOGE("Expected %u shader modules, got %zu", kShaderCount, modules.size());
+        SHADER_LOGE("Expected %u shader modules, got %zu", expected, modules.size());
         Release();
     }
 }

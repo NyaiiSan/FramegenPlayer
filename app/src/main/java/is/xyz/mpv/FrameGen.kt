@@ -10,7 +10,10 @@ import java.nio.file.StandardCopyOption
 
 // Matches DllFeatures in anvil/lsfg_gpu/lsfg_dll.h. Unknown means a pre-upgrade import.
 internal class LsfgModel(val bits: Int) {
-    val usable get() = bits and 3 != 0
+    val third get() = bits and 3 != 0
+    val fourthGpu get() = fourthCandidate && bits and 64 != 0
+    val usable get() = third || fourthGpu
+    fun useFourth(requested: Boolean) = fourthGpu && (requested || !third)
     val gpuOnly get() = bits and 3 == 1
     val npuOnly get() = bits and 3 == 2
     val fourthCandidate get() = bits and 4 != 0
@@ -28,11 +31,13 @@ internal class LsfgModel(val bits: Int) {
             bits and failure != 0 -> "本机初始化失败"
             else -> "未找到兼容模型"
         }
-        appendLine("NPU · ${status(2, 32)}")
-        appendLine("GPU · ${status(1, 16)}")
-        if (fourthCandidate) appendLine("检测到疑似 LSFG 4 资源，暂不支持该版本。")
+        appendLine("LSFG 3 NPU · ${status(2, 32)}")
+        appendLine("LSFG 3 GPU · ${status(1, 16)}")
+        if (fourthCandidate) appendLine("LSFG 4 GPU（实验）· ${status(64, 128)}")
         append(when {
-            !usable -> "两种方式均不可用，未替换原文件。"
+            !usable -> "没有通过检查的模型，未替换原文件。"
+            fourthGpu && third -> "可在首页切换 LSFG 3 和 LSFG 4。"
+            fourthGpu -> "LSFG 4 仅使用 GPU。"
             gpuOnly -> "将使用 GPU 补帧。"
             npuOnly -> "将使用 NPU 补帧。"
             else -> "将按首页所选倍率的硬件偏好补帧。"
@@ -43,6 +48,7 @@ internal class LsfgModel(val bits: Int) {
 internal object FrameGen {
     const val MULT = "framegen_multiplier"
     const val LSFG = "framegen_lsfg"
+    const val FOURTH = "framegen_lsfg_fourth"
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
     const val LSFG_AUTO_GPU = "framegen_lsfg_auto_gpu"
@@ -77,14 +83,23 @@ internal object FrameGen {
         preference(ctx, false, mult.coerceIn(2, 4))
     fun model(ctx: Context) = LsfgModel(if (dll(ctx).isFile)
         PreferenceManager.getDefaultSharedPreferences(ctx).getInt(LSFG_FEATURES, 0) else 0)
-    fun lsfgHardware(ctx: Context, mult: Int = multiplier(ctx)) =
-        model(ctx).hardware(preference(ctx, true, mult.coerceIn(2, 4)))
+    fun fourth(ctx: Context, model: LsfgModel = model(ctx)) =
+        model.useFourth(PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(FOURTH, false))
+    fun lsfgHardware(ctx: Context, mult: Int = multiplier(ctx)): FrameGenHardware {
+        val model = model(ctx)
+        return if (fourth(ctx, model)) FrameGenHardware.GPU
+        else model.hardware(preference(ctx, true, mult.coerceIn(2, 4)))
+    }
 
     private fun probe(ctx: Context, path: String) =
         MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath, flowWidth(ctx))
 
-    fun needsCheck(ctx: Context) = dll(ctx).isFile &&
-        !PreferenceManager.getDefaultSharedPreferences(ctx).contains(LSFG_FEATURES)
+    fun needsCheck(ctx: Context): Boolean {
+        if (!dll(ctx).isFile) return false
+        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val bits = prefs.getInt(LSFG_FEATURES, 0)
+        return !prefs.contains(LSFG_FEATURES) || (bits and 4 != 0 && bits and (64 or 128) == 0)
+    }
 
     @Synchronized fun checkInstalled(ctx: Context, recheck: Boolean): LsfgModel {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -109,7 +124,7 @@ internal object FrameGen {
         val file = dll(ctx)
         if (file.exists() && !file.delete()) return false
         PreferenceManager.getDefaultSharedPreferences(ctx).edit()
-            .remove(LSFG_FEATURES).putBoolean(LSFG, false).apply()
+            .remove(LSFG_FEATURES).remove(FOURTH).putBoolean(LSFG, false).apply()
         MPVLib.probeLsfg(null, null, null, 0)
         return params(ctx).deleteRecursively()
     }

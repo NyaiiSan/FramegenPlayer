@@ -108,7 +108,7 @@ static double lsfg_now_ms(void)
 // GPU mappings are coherent and owned by the Vulkan adapter. They
 // never enter the FastRPC allocator or its DMA-BUF synchronization path.
 static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
-                             int mult, struct mp_image **out, int flow)
+                             int mult, struct mp_image **out, int flow, bool fourth)
 {
     double start = lsfg_now_ms();
     if (v->gpu && (v->width != img->w || v->height != img->h)) lsfg_release(v);
@@ -116,7 +116,8 @@ static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
         v->width = img->w;
         v->height = img->h;
         v->flow_width = flow;
-        v->gpu = lsfg_gpu_open(getenv("FRAMEGEN_LSFG_DLL"), img->w, img->h, mult, flow);
+        v->gpu = (fourth ? lsfg_gpu_open_fourth : lsfg_gpu_open)(
+            getenv("FRAMEGEN_LSFG_DLL"), img->w, img->h, mult, flow);
         if (!v->gpu || !lsfg_color_setup(v)) return -1;
     }
     uint8_t *input = lsfg_gpu_pixels(v->gpu, 0);

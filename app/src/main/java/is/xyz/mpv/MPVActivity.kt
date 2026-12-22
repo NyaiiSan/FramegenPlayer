@@ -1601,6 +1601,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             if (gpuTrial.applies(false, requested)) FrameGenHardware.GPU else FrameGen.hardware(this, requested),
             lsfgHardware,
             prefs.getBoolean(FrameGen.LSFG, false), FrameGen.model(this).usable, lsfgFailed,
+            fourth = FrameGen.fourth(this),
         )
         val lsfg = backend.lsfg
         val requestedGpu = backend.gpu
@@ -1681,7 +1682,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     }
 
     private fun engineLabel() =
-        (if (activeLsfg) "LSFG" else "ANVIL") + (if (activeGpu) " · GPU" else " · NPU")
+        (if (activeBackend == FrameGenBackend.LSFG4_GPU) "LSFG 4" else if (activeLsfg) "LSFG 3" else "ANVIL") +
+            (if (activeGpu) " · GPU" else " · NPU")
 
     private fun toggleVfi() {
         val restore = pauseForDialog()

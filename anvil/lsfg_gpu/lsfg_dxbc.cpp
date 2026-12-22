@@ -16,7 +16,8 @@ uint32_t read32(const uint8_t* p) {
 
 // Limit the compiler input to the compute containers used by LSFG. This is a
 // structural preflight, not a sandbox for arbitrary untrusted shader programs.
-bool isComputeDxbc(const uint8_t* p, uint32_t size, unsigned expectedTile) {
+bool isComputeDxbc(const uint8_t* p, uint32_t size, unsigned expectedTile, unsigned expectedHeight) {
+    if (!expectedHeight) expectedHeight = expectedTile;
     if (!p || size < 36 || size > (1u << 20) || std::memcmp(p, "DXBC", 4) ||
         read32(p + 24) != size) return false;
     const uint32_t count = read32(p + 28);
@@ -42,7 +43,7 @@ bool isComputeDxbc(const uint8_t* p, uint32_t size, unsigned expectedTile) {
             if (!n || n > (bytes - j) / 4) return false;
             if (expectedTile && (token & 2047) == 155) { // dcl_thread_group
                 if (group || n != 4 || read32(inst + 4) != expectedTile ||
-                    read32(inst + 8) != expectedTile || read32(inst + 12) != 1) return false;
+                    read32(inst + 8) != expectedHeight || read32(inst + 12) != 1) return false;
                 group = true;
             }
             j += n * 4;
