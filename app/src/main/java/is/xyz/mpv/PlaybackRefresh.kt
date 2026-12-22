@@ -8,6 +8,12 @@ internal object PlaybackRefresh {
 
     data class Mode(val id: Int, val width: Int, val height: Int, val hz: Float)
 
+    // Use the rate reported to this app, never the requested or peak mode.
+    // Passing this check only permits a trial after a native NPU timeout.
+    fun allowsGpuTrial(targetFps: Float, reportedHz: Float?): Boolean =
+        targetFps.isFinite() && targetFps > 0f &&
+            reportedHz != null && reportedHz.isFinite() && reportedHz >= targetFps * 0.997f
+
     // Use the physical dimensions of the current display mode, not the
     // rotated window dimensions. Never lower the resolution to get more Hz.
     fun select(targetFps: Float, preferPeak: Boolean, current: Mode, modes: List<Mode>): Mode? {

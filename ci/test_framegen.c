@@ -13,6 +13,15 @@ int main(void)
         assert(!lsfg_over_budget(&budget, i == 3 ? 192.6 : 11.8, i == 3 ? 186 : 6.3, 1000.0/24));
     for (int i = 0; i < 12; ++i)
         assert(!lsfg_over_budget(&budget, 59.2, 15, 1000.0/24));
+    // 24 fps at 4x with a 60 Hz output: total time may exceed one source
+    // interval even when the device finishes within its 41.67 ms budget.
+    for (int i = 0; i < 24; ++i)
+        assert(!lsfg_over_budget(&budget, 52, 36, 1000.0/24));
+    for (int i = 0; i < 12; ++i)
+        assert(!lsfg_over_budget(&budget, 68, i % 6 ? 40 : 65, 1000.0/24));
+    for (int i = 0; i < 6; ++i)
+        assert(!lsfg_over_budget(&budget, 59.2, 53.2, 1000.0/24));
+    assert(!lsfg_over_budget(&budget, 59.2, 53.2, 0));
     for (int i = 0; i < 12; ++i)
         assert(lsfg_over_budget(&budget, 59.2, 53.2, 1000.0/24) == (i == 11));
     for (int i = 0; i < 12; ++i)

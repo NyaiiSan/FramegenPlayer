@@ -2,7 +2,9 @@ package `is`.xyz.mpv
 
 import `is`.xyz.mpv.PlaybackRefresh.Mode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackRefreshTest {
@@ -10,6 +12,21 @@ class PlaybackRefreshTest {
     private val hz90 = base.copy(id = 2, hz = 90f)
     private val hz120 = base.copy(id = 3, hz = 120f)
     private val modes = listOf(hz120, base, hz90)
+
+    @Test fun cappedOrUnknownRefreshCannotAuthorizeHardwareChanges() {
+        for (mult in 3..4) {
+            val target = FrameGenRouting.requestedHz(23.976, mult)
+            for (cap in listOf(null, 0f, Float.NaN, Float.POSITIVE_INFINITY, 45f, 60f))
+                assertFalse(PlaybackRefresh.allowsGpuTrial(target, cap))
+            assertTrue(PlaybackRefresh.allowsGpuTrial(target, 120f))
+            // A cap can appear between the NPU timeout and the first GPU output.
+            assertFalse(PlaybackRefresh.allowsGpuTrial(target, 60f))
+        }
+        assertFalse(PlaybackRefresh.allowsGpuTrial(96f, 90f))
+        assertFalse(PlaybackRefresh.allowsGpuTrial(0f, 120f))
+        assertTrue(PlaybackRefresh.allowsGpuTrial(48f, 60f))
+        assertTrue(PlaybackRefresh.allowsGpuTrial(120f, 119.88f))
+    }
 
     @Test fun source24OnA120HzPhone() {
         val normal = Mode(1, 1216, 2640, 60f)

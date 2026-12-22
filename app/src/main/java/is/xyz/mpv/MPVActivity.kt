@@ -1489,6 +1489,12 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private var inputInfo = ""
     private var vfiReason = "等待视频信息"
 
+    private fun canEvaluateGpuTrial(): Boolean =
+        !pendingFileReset && !player.playbackPaused && holdSpeed == null &&
+            player.playbackSpeed == 1.0 && !player.multiWindow &&
+            PlaybackRefresh.allowsGpuTrial(player.targetFps, player.display?.refreshRate) &&
+            FrameGen.multiplier(this) == activeMult
+
     private val anvilLog = object : MPVLib.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
             if (text.contains("Failed to read LUT data from")) {
@@ -1509,8 +1515,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 when {
                     !activeGpu && text.trim().endsWith("FrameGen: $engine x$activeMult NPU over-budget") -> {
                         val prefs = getDefaultSharedPreferences(this@MPVActivity)
-                        if (!pendingFileReset && !player.playbackPaused && holdSpeed == null &&
-                            player.playbackSpeed == 1.0 && FrameGen.multiplier(this@MPVActivity) == activeMult &&
+                        if (canEvaluateGpuTrial() &&
                             gpuTrial.start(activeMult, backend, FrameGen.model(this@MPVActivity),
                                 prefs.getBoolean(FrameGen.autoKey(activeLsfg), true))) updateVfi()
                     }
@@ -1564,7 +1569,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                     text.contains("FrameGen: $engine x$activeMult emitted=") && text.trim().endsWith(" $hardware") -> {
                         if (activeGpu && gpuTrial.finish(activeLsfg, activeMult, true)) {
                             val prefs = getDefaultSharedPreferences(this@MPVActivity)
-                            if (!pendingFileReset && FrameGen.multiplier(this@MPVActivity) == activeMult &&
+                            // The OS may have lowered the refresh rate while the GPU started.
+                            if (canEvaluateGpuTrial() &&
                                 prefs.getBoolean(FrameGen.autoKey(activeLsfg), true)) {
                                 prefs.edit().putString(FrameGen.hardwareKey(activeLsfg, activeMult),
                                     FrameGenHardware.GPU.value).apply()

@@ -4,8 +4,8 @@
 #include <stdbool.h>
 
 // Count complete source intervals, not individual generated timestamps.
-// Require two consecutive slow windows with repeated device stalls. A
-// single slow frame, conversion spike or shader warmup must not change prefs.
+// Require the NPU path itself to miss the source deadline repeatedly.
+// A slow output queue, conversion or presentation cannot qualify a batch.
 struct lsfg_budget {
     int samples, late;
     double work, available, wait;
@@ -14,12 +14,16 @@ struct lsfg_budget {
 
 static inline bool lsfg_over_budget(struct lsfg_budget *b, double ms, double wait, double interval)
 {
+    if (!(interval > 0 && ms >= 0 && wait >= 0 && wait <= ms)) {
+        *b = (struct lsfg_budget){0};
+        return false;
+    }
     b->work += ms;
     b->wait += wait;
     b->available += interval;
-    b->late += ms > interval;
+    b->late += wait > interval;
     if (++b->samples < 6) return false;
-    bool slow = b->late >= 3 && b->work > b->available * 1.03 && b->wait > b->work * 0.6;
+    bool slow = b->late >= 3 && b->wait > b->available * 1.03 && b->wait > b->work * 0.6;
     bool switch_gpu = slow && b->previous_slow;
     *b = (struct lsfg_budget){.previous_slow = slow && !switch_gpu};
     return switch_gpu;
