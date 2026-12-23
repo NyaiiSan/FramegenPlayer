@@ -38,6 +38,15 @@ internal enum class FrameGenBackend(val lsfg: Boolean, val gpu: Boolean) {
     LSFG_HYBRID(true, true),
     LSFG4_GPU(true, true);
 
+    val label get() = when (this) {
+        ANVIL_NPU -> "ANVIL · NPU"
+        ANVIL_GPU -> "ANVIL · GPU"
+        LSFG_NPU -> "LSFG 3 · NPU"
+        LSFG_GPU -> "LSFG 3 · GPU"
+        LSFG_HYBRID -> "LSFG 3 · 混合"
+        LSFG4_GPU -> "LSFG 4 · GPU"
+    }
+
     fun filter(mult: Int, flowWidth: Int = 1280): String {
         require(mult in 2..4)
         val flow = when {

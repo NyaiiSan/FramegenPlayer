@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import com.google.android.material.checkbox.MaterialCheckBox
@@ -131,7 +132,7 @@ internal class ConnectionForm(
         attempt(url)
     }
 
-    private fun attempt(url: String) {
+    private fun attempt(url: String, retryingHttp: Boolean = false) {
         val login = user.text.toString().trim()
         val unchanged = old?.takeIf { it.url == url && it.user == login }
         val secret = password.text.toString().ifEmpty { unchanged?.password.orEmpty() }
@@ -144,7 +145,10 @@ internal class ConnectionForm(
                 http && (login.isNotEmpty() || "://" !in address.text.toString() || old?.allowLanHttp == true))
             submit(share, save.isChecked, this)
         }
-        if (!http || login.isEmpty() || unchanged?.allowLanHttp == true) return start()
+        if (!http || login.isEmpty() || unchanged?.allowLanHttp == true) {
+            if (retryingHttp) Toast.makeText(ctx, "HTTPS 连接失败，正在尝试局域网 HTTP 明文连接", Toast.LENGTH_LONG).show()
+            return start()
+        }
         feedback(null)
         confirm = MaterialAlertDialogBuilder(ctx).setTitle("允许局域网 HTTP 认证？")
             .setMessage("将通过 HTTP 连接 $url。账号、密码和视频会以明文传输，仅在可信网络连接自己的设备。收藏后将记住此选择。")
@@ -155,7 +159,7 @@ internal class ConnectionForm(
         val fallback = retryHttp
         retryHttp = null
         if (fallback != null && error != null && RemoteAddress.canTryHttp(error)) {
-            attempt(fallback)
+            attempt(fallback, retryingHttp = true)
         } else feedback(message)
     }
 }

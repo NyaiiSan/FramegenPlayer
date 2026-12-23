@@ -24,6 +24,7 @@ internal class VideoFilters(private val activity: AppCompatActivity) {
     private var loaded = VideoGrade()
     private var job: Job? = null
     private var panel: DialogVideoGradeBinding? = null
+    private var suspendedForHdr = false
 
     init {
         prefs.observeGrade(activity) { saved ->
@@ -34,11 +35,19 @@ internal class VideoFilters(private val activity: AppCompatActivity) {
 
     fun onSource(input: FrameGenInput?) {
         preview.input = input
+        if (input == null) suspendedForHdr = false
         panel?.confirm?.isEnabled = preview.available
         render()
     }
 
     private fun render(dragging: Boolean = false) {
+        val input = preview.input
+        if (input?.ready == true) {
+            val paused = input.hdr && preview.selection.effective(true).look != VideoLook.ORIGINAL
+            if (paused && !suspendedForHdr)
+                Toast.makeText(activity, R.string.grade_hdr, Toast.LENGTH_SHORT).show()
+            suspendedForHdr = paused
+        }
         val target = preview.target
         if (target == requested) return
         requested = target

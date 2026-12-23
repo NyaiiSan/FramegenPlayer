@@ -2172,6 +2172,7 @@ struct priv {
     struct mp_image_pool *input_pool;
     SwsContext *input_sws;
     bool input_failed;
+    unsigned reported_bypass;
     int frame_count;
     int log_interval;  // 30=default (1/s), change to 1 for full-frame paper bench
 
@@ -2800,8 +2801,18 @@ static bool prepare_video(struct mp_filter *f, struct mp_frame *frame)
                mpi->params.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION ||
                mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_PQ ||
                mpi->params.repr.sys == PL_COLOR_SYSTEM_BT_2100_HLG;
-    bool bypass = atomic_load(&fg_stats.fast) || !size_ok || mpi->nominal_fps > 31 ||
-                  (mpi->fields & MP_IMGFIELD_INTERLACED) || hdr || p->input_failed;
+    // Mixed streams can carry restrictions that aren't in the container metadata.
+    // Report each kind once per filter, never once per skipped frame.
+    enum { NONE, HDR, INTERLACED, HIGH_FPS, SIZE };
+    int reason = hdr ? HDR : (mpi->fields & MP_IMGFIELD_INTERLACED) ? INTERLACED :
+                 mpi->nominal_fps > 31 ? HIGH_FPS : !size_ok ? SIZE : NONE;
+    if (reason && !(p->reported_bypass & (1u << reason))) {
+        static const char *const names[] = {"", "hdr", "interlaced", "fps", "size"};
+        p->reported_bypass |= 1u << reason;
+        MP_INFO(f, "FrameGen: %s x%d bypass=%s %s\n", p->lsfg ? "LSFG" : "ANVIL",
+                p->mult, names[reason], p->hybrid ? "HYBRID" : p->gpu ? "GPU" : "NPU");
+    }
+    bool bypass = atomic_load(&fg_stats.fast) || reason || p->input_failed;
     if (!bypass && !prepare_input(p, frame)) {
         p->input_failed = true;
         MP_WARN(f, "FrameGen: input conversion failed (%s)\n", mp_imgfmt_to_name(mpi->imgfmt));

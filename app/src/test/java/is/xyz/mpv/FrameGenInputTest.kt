@@ -30,7 +30,7 @@ class FrameGenInputTest {
             val policy = FrameGenDecoder()
             assertEquals(copy, FrameGenDecoder.initial(policy.preferred, true))
             assertEquals(copy, policy.plan(hardware, true, backend.lsfg, "mediacodec", "mediacodec").switchTo)
-            assertFalse(policy.plan(hardware, true, backend.lsfg, copy, null).notifyFallback)
+            assertTrue(policy.plan(hardware, true, backend.lsfg, copy, null).waiting)
             assertNull(policy.plan(hardware, true, backend.lsfg, copy, "mediacodec").switchTo)
             for (input in listOf(nv12, anime, anime.copy(format = "p010"))) {
                 assertEquals(FrameGenPlan(), policy.plan(input, true, backend.lsfg, copy, copy))
@@ -41,11 +41,18 @@ class FrameGenInputTest {
 
     @Test fun nativeFallbackNotifiesOnceWithoutReopeningSoftwareDecoder() {
         val policy = FrameGenDecoder()
-        assertFalse(policy.plan(anime, true, true, copy, null).notifyFallback)
-        assertEquals(FrameGenPlan(notifyFallback = true), policy.plan(anime, true, true, copy, "no"))
-        assertEquals(FrameGenPlan(), policy.plan(anime, true, true, copy, "no"))
+        val notices = FrameGenNotices()
+        fun notify(active: String?): String? {
+            val plan = policy.plan(anime, true, true, copy, active)
+            assertNull(plan.switchTo)
+            return notices.decoder(plan, policy.preferred, active)
+        }
+        assertNull(notify(null))
+        assertTrue(notify("no")!!.contains("软件解码"))
+        assertNull(notify("no"))
         policy.retry()
-        assertTrue(policy.plan(anime, true, true, copy, "no").notifyFallback)
+        notices.resetDecoder()
+        assertNotNull(notify("no"))
     }
 
     @Test fun unreadableOrFailedHardwareFramesSwitchOnceAndRetryOnNextFile() {
@@ -54,7 +61,10 @@ class FrameGenInputTest {
             if (input == nv12) policy.conversionFailed(copy)
             assertEquals("no", policy.plan(input, true, false, copy, copy).switchTo)
             assertNull(policy.plan(input, true, false, "no", copy).switchTo)
-            assertTrue(policy.plan(anime, true, false, "no", "no").notifyFallback)
+            val notices = FrameGenNotices()
+            val sw = policy.plan(anime, true, false, "no", "no")
+            assertNotNull(notices.decoder(sw, policy.preferred, "no"))
+            assertNull(notices.decoder(sw, policy.preferred, "no"))
             assertEquals(FrameGenPlan(), policy.plan(anime, true, false, "no", "no"))
             policy.retry()
             assertEquals(copy, policy.plan(anime, true, false, "no", "no").switchTo)
@@ -127,7 +137,7 @@ class FrameGenInputTest {
         val policy = FrameGenDecoder()
         val unsupported = policy.plan(nv12.copy(interlaced = true), true, false, copy, "no")
         assertEquals("mediacodec", unsupported.switchTo)
-        assertFalse(unsupported.notifyFallback)
+        assertNull(FrameGenNotices().decoder(unsupported, policy.preferred, "no"))
         assertNull(policy.plan(hardware, true, false, "mediacodec", "mediacodec").switchTo)
         policy.retry()
         assertEquals(FrameGenPlan("引擎不可用", "mediacodec"),

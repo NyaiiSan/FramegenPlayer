@@ -62,12 +62,15 @@ internal object FrameGen {
     }
 
     // Legacy global values remain the default for each untouched multiplier.
-    fun preference(ctx: Context, lsfg: Boolean, mult: Int): FrameGenHardware {
+    fun savedHardware(ctx: Context, lsfg: Boolean, mult: Int): String? {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         val old = prefs.getString(if (lsfg) LSFG_HARDWARE else HARDWARE, null)
-        return FrameGenHardware.from(prefs.getString(hardwareKey(lsfg, mult), old), mult,
-            lsfg && prefs.getBoolean(HYBRID, false))
+        return prefs.getString(hardwareKey(lsfg, mult), old)
     }
+
+    fun preference(ctx: Context, lsfg: Boolean, mult: Int) =
+        FrameGenHardware.from(savedHardware(ctx, lsfg, mult), mult,
+            lsfg && PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(HYBRID, false))
 
     fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)
         .getString("framegen_lsfg_flow", "1280")) {

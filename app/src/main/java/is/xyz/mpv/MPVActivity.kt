@@ -1190,7 +1190,9 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun showToast(msg: String, cancel: Boolean = false) {
         if (cancel)
             toast?.cancel()
-        toast = Toast.makeText(this, msg, Toast.LENGTH_SHORT).apply {
+        val message = Toast.makeText(this, msg, if (msg.length > 22) Toast.LENGTH_LONG else Toast.LENGTH_SHORT)
+        if (cancel) toast = message
+        message.apply {
             setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 0)
             show()
         }
@@ -1458,6 +1460,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             setSingleChoiceItems(items.map { it.first }.toTypedArray(), selectedIndex ) { dialog, idx ->
                 val decoder = items[idx].second
                 vfiDecoder.choose(decoder)
+                notices.resetDecoder()
                 updateVfi()
                 dialog.dismiss()
             }
@@ -1473,7 +1476,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private val remoteFiles = mutableListOf<android.os.ParcelFileDescriptor>()
     private var anvilInstalled = false
     private var anvilFailed = false
-    private var lsfgFailed = false
+    private var lsfgFailed: FrameGenBackend? = null
+    private var notices = FrameGenNotices()
     private var lsfgGpuFallback = false
     private val gpuTrial = GpuTrial()
     private var activeMult = 1
@@ -1509,7 +1513,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 !text.contains("LSFG Tier 2: unavailable") && !text.contains("LSFG Vulkan: unavailable") &&
                 !text.contains("LSFG Hybrid: unavailable")) return
             eventUiHandler.post {
-                if (isDestroyed || isFinishing || activeMult == 1) return@post
+                if (isDestroyed || isFinishing || pendingFileReset || activeMult == 1) return@post
                 val backend = activeBackend ?: return@post
                 val engine = if (backend.lsfg) "LSFG" else "ANVIL"
                 val hardware = when {
@@ -1518,6 +1522,10 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                     else -> "NPU"
                 }
                 when {
+                    text.contains("FrameGen: $engine x$activeMult bypass=") && text.trim().endsWith(" $hardware") -> {
+                        val reason = text.substringAfter("bypass=").substringBefore(' ')
+                        notices.skippedSegment(reason)?.let { showToast(it) }
+                    }
                     !activeGpu && text.trim().endsWith("FrameGen: $engine x$activeMult NPU over-budget") -> {
                         val prefs = getDefaultSharedPreferences(this@MPVActivity)
                         if (canEvaluateGpuTrial() &&
@@ -1553,31 +1561,25 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                             !FrameGen.model(this@MPVActivity).npuOnly -> {
                         lsfgGpuFallback = true
                         updateVfi()
-                        showToast("当前配置无法使用 NPU，临时切换至 LSFG 3 GPU")
                     }
                     activeLsfg && backend != FrameGenBackend.LSFG_HYBRID &&
                         text.contains(if (activeGpu) "LSFG Vulkan: unavailable" else "LSFG Tier 2: unavailable") -> {
                         if (activeGpu && gpuTrial.finish(true, activeMult, false)) {
+                            notices.trialFailed()
                             updateVfi()
-                            showToast("GPU 补帧启动失败，已保留 NPU 偏好")
                             return@post
                         }
-                        val reason = if (activeGpu) "LSFG GPU 不可用，请检查 DLL 着色器和 Vulkan 支持" else "LSFG NPU 不可用"
-                        lsfgFailed = true
+                        lsfgFailed = backend
                         updateVfi()
-                        showToast(reason + if (activeMult > 1) "，已切换至 ANVIL" else "，已恢复原帧率")
                     }
                     !activeLsfg && text.contains("ANVIL: bypass") -> {
                         if (activeGpu && gpuTrial.finish(false, activeMult, false)) {
+                            notices.trialFailed()
                             updateVfi()
-                            showToast("ANVIL GPU 补帧启动失败，已保留 NPU 偏好")
                             return@post
                         }
-                        val gpu = activeGpu
                         anvilFailed = true
                         updateVfi()
-                        showToast(if (gpu) "GPU 补帧不可用，已恢复原帧率"
-                            else "NPU 补帧不可用，已恢复原帧率")
                     }
                     text.contains("FrameGen: $engine x$activeMult emitted=") && text.trim().endsWith(" $hardware") -> {
                         if (activeGpu && gpuTrial.finish(activeLsfg, activeMult, true)) {
@@ -1586,7 +1588,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                                 prefs.getBoolean(FrameGen.autoKey(activeLsfg), true)) {
                                 prefs.edit().putString(FrameGen.hardwareKey(activeLsfg, activeMult),
                                     FrameGenHardware.GPU.value).apply()
-                                showToast("NPU 持续超时，已将 $engine ${activeMult}× 全局设置为 GPU")
+                                notices.trialSaved()
+                                showToast("GPU 试用成功，已将 $engine ${activeMult}× 全局设置为 GPU")
                             } else {
                                 updateVfi()
                                 return@post
@@ -1609,16 +1612,17 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val lsfgHardware = if (gpuTrial.applies(true, requested)) FrameGenHardware.GPU else FrameGen.lsfgHardware(this)
         if (seenLsfgHardware != lsfgHardware) {
             seenLsfgHardware = lsfgHardware
-            lsfgFailed = false
+            lsfgFailed = null
             lsfgGpuFallback = false
         }
         val model = FrameGen.model(this)
+        val lsfgEnabled = prefs.getBoolean(FrameGen.LSFG, false)
         val nativeGpu = FrameGenRouting.needsNativeGpu(lsfgHardware, FrameGen.flowWidth(this), w, h)
         val backend = FrameGenRouting.select(
             if (gpuTrial.applies(false, requested)) FrameGenHardware.GPU else FrameGen.hardware(this, requested),
             if (lsfgGpuFallback || nativeGpu && !model.npuOnly) FrameGenHardware.GPU else lsfgHardware,
-            prefs.getBoolean(FrameGen.LSFG, false), model.usable, lsfgFailed,
-            fourth = FrameGen.fourth(this),
+            lsfgEnabled, model.usable, lsfgFailed != null,
+            fourth = FrameGen.fourth(this, model),
         )
         val lsfg = backend.lsfg
         val requestedGpu = backend.gpu
@@ -1641,7 +1645,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             MPVLib.getPropertyBoolean("video-frame-info/interlaced") == true)
         videoFilters.onSource(input)
         val option = MPVLib.getPropertyString("hwdec") ?: return
-        val plan = vfiDecoder.plan(input, requested > 1, lsfg, option, player.hwdecActive, engineError)
+        val active = player.hwdecActive
+        val plan = vfiDecoder.plan(input, requested > 1, lsfg, option, active, engineError)
         vfiReason = plan.reason
         val mult = if (plan.reason.isEmpty()) requested else 1
         inputInfo = when {
@@ -1649,12 +1654,24 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             mult > 1 && input.pixel != "yuv420p" -> "${input.pixel} → YUV420P"
             else -> input.format.orEmpty()
         }
-        if (mult > 1 && nativeGpu && backend == FrameGenBackend.LSFG_GPU && activeBackend != backend)
-            showToast("高分辨率原图分析使用 GPU，已保留硬件偏好")
         setVfi(mult, backend.takeIf { mult > 1 })
         player.targetFps = FrameGenRouting.requestedHz(fps, mult)
         plan.switchTo?.let { MPVLib.setPropertyString("hwdec", it) }
-        if (plan.notifyFallback) showToast("硬解回读不兼容，已自动切换到软件解码")
+        if (pendingFileReset || !input.ready) return
+        val cause = if (lsfgEnabled && requested > 1) FrameGenNotices.lsfgCause(
+            backend, prefs.getBoolean(FrameGen.FOURTH, false),
+            FrameGenHardware.from(FrameGen.savedHardware(this, true, requested), requested, allowHybrid = true),
+            prefs.getBoolean(FrameGen.HYBRID, false), nativeGpu, lsfgFailed, lsfgGpuFallback
+        ) else null
+        notices.route(plan, requested, backend, cause, gpuTrial.applies(lsfg, mult),
+            input.restrictionCode(lsfg))?.let { showToast(it) }
+        // hwdec-current can still describe the last frame before reconfiguration.
+        val settled = active?.takeIf { it == option || it == "no" && input.pixel != "mediacodec" }
+        val decoder = notices.decoder(plan, vfiDecoder.preferred, settled)
+        val conversion = if (mult > 1) notices.conversion(input, activeFlowWidth) else null
+        val changes = listOfNotNull(decoder, conversion)
+        if (changes.sumOf { it.length } > 29) changes.forEach { showToast(it) }
+        else if (changes.isNotEmpty()) showToast(changes.joinToString("，"))
     }
 
     private fun setVfi(mult: Int, backend: FrameGenBackend?) {
@@ -1701,13 +1718,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         }
     }
 
-    private fun engineLabel() =
-        (if (activeBackend == FrameGenBackend.LSFG4_GPU) "LSFG 4" else if (activeLsfg) "LSFG 3" else "ANVIL") +
-            when {
-                activeBackend == FrameGenBackend.LSFG_HYBRID -> " · 混合"
-                activeGpu -> " · GPU"
-                else -> " · NPU"
-            }
+    private fun engineLabel() = activeBackend?.label.orEmpty()
 
     private fun toggleVfi() {
         val restore = pauseForDialog()
@@ -1742,7 +1753,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 // Changing only the multiplier must not retry a failed decoder or repeat its toast.
                 if (index == 0 || FrameGen.multiplier(this) == 1) vfiDecoder.retry()
                 anvilFailed = false
-                lsfgFailed = false
+                lsfgFailed = null
                 lsfgGpuFallback = false
                 getDefaultSharedPreferences(this).edit().putInt(FrameGen.MULT, index + 1).apply()
                 updateVfi()
@@ -2322,6 +2333,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
     private fun resetFileState() {
         videoFilters.onSource(null)
         gpuTrial.reset()
+        notices = FrameGenNotices()
         pendingFileReset = false
         gestures.cancel()
         meter.reset()
@@ -2329,7 +2341,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         inputInfo = ""
         vfiReason = "等待视频信息"
         anvilFailed = false
-        lsfgFailed = false
+        lsfgFailed = null
         lsfgGpuFallback = false
         player.targetFps = 0f
         setVfi(1, null)
@@ -2566,6 +2578,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                 if (holdSpeed != null || !playbackHasStarted) return
                 holdSpeed = player.playbackSpeed ?: 1.0
                 holdPaused = player.paused == true
+                if (activeMult > 1) showToast("快进时暂停补帧，松开后恢复")
                 setHoldRate(diff.toInt())
                 if (holdPaused) player.paused = false
                 fadeHandler.removeCallbacks(fadeRunnable3)
