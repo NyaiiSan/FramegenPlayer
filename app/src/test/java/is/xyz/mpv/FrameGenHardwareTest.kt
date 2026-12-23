@@ -4,6 +4,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FrameGenHardwareTest {
+    @Test fun successfulTrialOnDisabledHybridIsOnlyForThisFileAndMultiplier() {
+        val trial = GpuTrial()
+        val saved = FrameGenHardware.HYBRID.value
+        assertEquals(FrameGenHardware.NPU, FrameGenHardware.from(saved, 2, false))
+        assertEquals(true, trial.start(2, FrameGenBackend.LSFG_NPU, LsfgModel(3), true))
+        assertEquals(true, trial.finish(true, 2, true))
+        assertEquals(null, trial.keyToSave(true, 2, saved))
+        assertEquals(true, trial.temporaryGpu(2, saved, false))
+        assertEquals(false, trial.temporaryGpu(3, saved, false))
+        assertEquals(false, trial.temporaryGpu(2, saved, true))
+        assertEquals(false, trial.temporaryGpu(2, "npu", false))
+        assertEquals(FrameGen.hardwareKey(false, 2), trial.keyToSave(false, 2, null))
+        assertEquals(FrameGen.hardwareKey(true, 3), trial.keyToSave(true, 3, "npu"))
+        trial.reset()
+        assertEquals(false, trial.temporaryGpu(2, saved, false))
+    }
+
     @Test fun homeFollowsEachEngineAndMultiplierWithoutChangingOtherChoices() {
         val saved = mutableMapOf<String, String>()
         fun read(lsfg: Boolean, mult: Int) = HomeHardware.resolve(mult, lsfg, LsfgModel(3), true) {

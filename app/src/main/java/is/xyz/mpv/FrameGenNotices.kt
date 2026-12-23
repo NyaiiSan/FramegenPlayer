@@ -36,7 +36,7 @@ internal class FrameGenNotices {
 
     fun trialFailed() { trialFailed = true }
 
-    fun trialSaved() {
+    fun trialSucceeded() {
         trialActive = false
         lastRoute = null
     }
@@ -104,9 +104,10 @@ internal class FrameGenNotices {
     companion object {
         fun lsfgCause(backend: FrameGenBackend, wantedFourth: Boolean, saved: FrameGenHardware,
                       hybridEnabled: Boolean, nativeGpu: Boolean, failed: FrameGenBackend?,
-                      gpuFallback: Boolean): String? = when {
+                      gpuFallback: Boolean, temporaryGpu: Boolean = false): String? = when {
             !backend.lsfg -> failed?.let { "${it.label} 不可用" } ?: "LSFG 模型不可用"
             backend == FrameGenBackend.LSFG4_GPU -> if (!wantedFourth) "LSFG 3 不可用" else null
+            temporaryGpu && backend == FrameGenBackend.LSFG_GPU -> "GPU 试用成功，已保留混合偏好"
             gpuFallback -> if (saved == FrameGenHardware.HYBRID && hybridEnabled)
                 "混合补帧不可用" else "NPU 补帧不可用"
             nativeGpu && backend == FrameGenBackend.LSFG_GPU -> "高分辨率原图分析超出 NPU 内存"

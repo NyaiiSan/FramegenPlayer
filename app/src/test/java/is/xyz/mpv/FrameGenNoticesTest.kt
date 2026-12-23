@@ -49,9 +49,19 @@ class FrameGenNoticesTest {
 
     @Test fun savedTrialMustNotAnnounceAReturnToNpu() {
         notices.route(ready, 2, gpu, null, true)
-        notices.trialSaved()
+        notices.trialSucceeded()
         assertNull(notices.route(ready, 2, gpu, null, false))
         assertNull(notices.route(ready, 1, gpu, null, false))
+    }
+
+    @Test fun temporaryTrialExplicitlyPreservesHybridChoice() {
+        notices.route(ready, 2, gpu, null, true)
+        notices.trialSucceeded()
+        val cause = FrameGenNotices.lsfgCause(gpu, false, FrameGenHardware.HYBRID,
+            false, false, null, false, temporaryGpu = true)
+        val message = notices.route(ready, 2, gpu, cause, false)!!
+        assertTrue(message.contains("保留混合偏好") && message.contains("临时"))
+        assertNull(notices.route(ready, 2, gpu, cause, false))
     }
 
     @Test fun restrictionsAreNotLoadingOrSuccessfulEngineSwitches() {

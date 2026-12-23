@@ -1586,10 +1586,15 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
                             val prefs = getDefaultSharedPreferences(this@MPVActivity)
                             if (canEvaluateGpuTrial() &&
                                 prefs.getBoolean(FrameGen.autoKey(activeLsfg), true)) {
-                                prefs.edit().putString(FrameGen.hardwareKey(activeLsfg, activeMult),
-                                    FrameGenHardware.GPU.value).apply()
-                                notices.trialSaved()
-                                showToast("GPU 试用成功，已将 $engine ${activeMult}× 全局设置为 GPU")
+                                val key = gpuTrial.keyToSave(activeLsfg, activeMult,
+                                    FrameGen.savedHardware(this@MPVActivity, activeLsfg, activeMult))
+                                notices.trialSucceeded()
+                                if (key == null) {
+                                    updateVfi()
+                                } else {
+                                    prefs.edit().putString(key, FrameGenHardware.GPU.value).apply()
+                                    showToast("GPU 试用成功，已将 $engine ${activeMult}× 全局设置为 GPU")
+                                }
                             } else {
                                 updateVfi()
                                 return@post
@@ -1609,7 +1614,11 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
         val prefs = getDefaultSharedPreferences(this)
         val requested = FrameGen.multiplier(this)
-        val lsfgHardware = if (gpuTrial.applies(true, requested)) FrameGenHardware.GPU else FrameGen.lsfgHardware(this)
+        val saved = if (requested > 1) FrameGen.savedHardware(this, true, requested) else null
+        val hybridEnabled = prefs.getBoolean(FrameGen.HYBRID, false)
+        val temporaryGpu = gpuTrial.temporaryGpu(requested, saved, hybridEnabled)
+        val lsfgHardware = if (gpuTrial.applies(true, requested) || temporaryGpu)
+            FrameGenHardware.GPU else FrameGen.lsfgHardware(this)
         if (seenLsfgHardware != lsfgHardware) {
             seenLsfgHardware = lsfgHardware
             lsfgFailed = null
@@ -1660,8 +1669,8 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         if (pendingFileReset || !input.ready) return
         val cause = if (lsfgEnabled && requested > 1) FrameGenNotices.lsfgCause(
             backend, prefs.getBoolean(FrameGen.FOURTH, false),
-            FrameGenHardware.from(FrameGen.savedHardware(this, true, requested), requested, allowHybrid = true),
-            prefs.getBoolean(FrameGen.HYBRID, false), nativeGpu, lsfgFailed, lsfgGpuFallback
+            FrameGenHardware.from(saved, requested, allowHybrid = true),
+            hybridEnabled, nativeGpu, lsfgFailed, lsfgGpuFallback, temporaryGpu
         ) else null
         notices.route(plan, requested, backend, cause, gpuTrial.applies(lsfg, mult),
             input.restrictionCode(lsfg))?.let { showToast(it) }

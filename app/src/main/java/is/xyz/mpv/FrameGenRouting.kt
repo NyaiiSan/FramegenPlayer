@@ -5,6 +5,7 @@ internal class GpuTrial {
     private data class Choice(val lsfg: Boolean, val mult: Int)
     private var pending: Choice? = null
     private val failed = mutableSetOf<Choice>()
+    private var temporaryLsfgMult: Int? = null
 
     fun start(mult: Int, backend: FrameGenBackend, model: LsfgModel, enabled: Boolean): Boolean {
         val choice = Choice(backend.lsfg, mult)
@@ -23,10 +24,24 @@ internal class GpuTrial {
         return true
     }
 
+    // A disabled hybrid choice uses the factory default only until it is re-enabled.
+    // A successful trial on that default must not replace the saved choice.
+    fun keyToSave(lsfg: Boolean, mult: Int, saved: String?): String? {
+        if (lsfg && saved == FrameGenHardware.HYBRID.value) {
+            temporaryLsfgMult = mult
+            return null
+        }
+        return FrameGen.hardwareKey(lsfg, mult)
+    }
+
+    fun temporaryGpu(mult: Int, saved: String?, hybridEnabled: Boolean) =
+        temporaryLsfgMult == mult && saved == FrameGenHardware.HYBRID.value && !hybridEnabled
+
     fun cancel() { pending = null }
     fun reset() {
         cancel()
         failed.clear()
+        temporaryLsfgMult = null
     }
 }
 
