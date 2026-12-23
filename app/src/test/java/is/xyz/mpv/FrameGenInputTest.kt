@@ -112,7 +112,14 @@ class FrameGenInputTest {
         assertNotNull(small.restriction(false))
         assertNotNull(anime.copy(interlaced = true).restriction(true))
         assertNotNull(anime.copy(fps = 60.0).restriction(false))
-        assertNotNull(anime.copy(width = 3840, height = 2160).restriction(true))
+        for ((w, h) in listOf(2560 to 1440, 3840 to 2160)) {
+            val large = anime.copy(width = w, height = h)
+            assertNull(large.restriction(true))
+            assertNotNull(large.restriction(false))
+            assertNotNull(large.copy(transfer = "pq").restriction(true))
+            assertNotNull(large.copy(fps = 60.0).restriction(true))
+        }
+        assertNotNull(anime.copy(width = 4096, height = 2160).restriction(true))
         assertFalse(anime.copy(format = null).ready)
     }
 

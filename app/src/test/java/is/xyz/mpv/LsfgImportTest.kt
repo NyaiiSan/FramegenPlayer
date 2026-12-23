@@ -80,7 +80,11 @@ class LsfgImportTest {
         for (hw in FrameGenHardware.entries) {
             val backend = FrameGenRouting.select(FrameGenHardware.NPU, model.hardware(hw), true, model.usable)
             for (mult in 2..4) {
-                val expected = if (hw == FrameGenHardware.NPU) FrameGenBackend.LSFG_NPU else FrameGenBackend.LSFG_GPU
+                val expected = when (hw) {
+                    FrameGenHardware.NPU -> FrameGenBackend.LSFG_NPU
+                    FrameGenHardware.HYBRID -> FrameGenBackend.LSFG_HYBRID
+                    FrameGenHardware.GPU -> FrameGenBackend.LSFG_GPU
+                }
                 assertEquals(expected.filter(mult), backend.filter(mult))
             }
         }

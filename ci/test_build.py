@@ -107,7 +107,7 @@ class BuildTest(unittest.TestCase):
                          (register_filter.SOURCE / "fg_input.h").read_bytes())
         self.assertEqual(len(list((mpv / "video/filter").glob("*_spv.h"))), 6)
         self.assertTrue((mpv / "video/filter/lsfg_pipeline.h").is_file())
-        for header in ("lsfg_queue.h", "lsfg_color.h", "lsfg_convert.h", "lsfg_hold.h"):
+        for header in ("lsfg_queue.h", "lsfg_color.h", "lsfg_convert.h", "lsfg_hold.h", "lsfg_hybrid.h"):
             self.assertEqual((mpv / "video/filter" / header).read_bytes(),
                              (register_filter.SOURCE / header).read_bytes())
         for name in ("video.cpp", "lsfg_chain.cpp", "lsfg_generate.cpp", "lsfg_dll.cpp", "lsfg_four_chain.cpp"):
@@ -134,6 +134,14 @@ class BuildTest(unittest.TestCase):
 
         framegen = controls("pref_framegen.xml")
         self.assertNotIn("hardware_matrix", framegen)
+        self.assertEqual(framegen["framegen_lsfg_hybrid"].get(android + "defaultValue"), "false")
+        self.assertEqual(framegen["framegen_lsfg_flow"].get(android + "defaultValue"), "1280")
+        arrays = ET.parse(res / "values/arrays.xml").getroot()
+        values = arrays.find("./string-array[@name='lsfg_flow_values']")
+        self.assertEqual([v.text for v in values], ["1024", "1280", "1536", "native"])
+        for folder in ("values", "values-zh-rCN"):
+            labels = ET.parse(res / folder / "arrays.xml").find("./string-array[@name='lsfg_flow_entries']")
+            self.assertEqual(len(labels), len(values))
         for engine in ("anvil", "lsfg"):
             self.assertEqual(framegen[f"framegen_{engine}_auto_gpu"].get(android + "defaultValue"), "true")
         home = ET.parse(res / "layout/fragment_main_screen.xml").getroot()
@@ -142,7 +150,8 @@ class BuildTest(unittest.TestCase):
         self.assertLess(ids.index("@+id/rates"), ids.index("@+id/hardware"))
         sliders = list(home.iter("is.xyz.mpv.HomeSlider"))
         self.assertEqual([[v.get(android + "text") for v in slider] for slider in sliders],
-                         [["关闭", "2×", "3×", "4×"], ["NPU", "GPU"]])
+                         [["关闭", "2×", "3×", "4×"], ["NPU", "@string/hardware_hybrid", "GPU"]])
+        self.assertEqual(sliders[1][1].get(android + "visibility"), "gone")
         self.assertFalse({"补帧倍率", "硬件偏好"} & {v.get(android + "text") for v in home.iter()})
         self.assertEqual(controls("pref_general.xml")["save_position"].get(android + "defaultValue"), "true")
         self.assertEqual(set(controls("pref_video.xml")) - {None},

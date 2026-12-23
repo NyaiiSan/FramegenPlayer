@@ -4,6 +4,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FrameGenRoutingTest {
+    @Test fun nativeFlowUsesGpuOnlyAboveFullHd() {
+        for (hw in listOf(FrameGenHardware.NPU, FrameGenHardware.HYBRID)) {
+            assertEquals(true, FrameGenRouting.needsNativeGpu(hw, -1, 2560, 1440))
+            assertEquals(true, FrameGenRouting.needsNativeGpu(hw, -1, 3840, 2160))
+            assertEquals(false, FrameGenRouting.needsNativeGpu(hw, 1280, 3840, 2160))
+            assertEquals(false, FrameGenRouting.needsNativeGpu(hw, -1, 1920, 1080))
+        }
+        assertEquals(false, FrameGenRouting.needsNativeGpu(FrameGenHardware.GPU, -1, 3840, 2160))
+    }
+
+    @Test fun hybridIsOptInAndLimitedToLsfg3() {
+        val hybrid = FrameGenHardware.HYBRID
+        for (mult in 2..4) {
+            assertEquals(FrameGenHardware.from(null, mult), FrameGenHardware.from("hybrid", mult))
+            assertEquals(hybrid, FrameGenHardware.from("hybrid", mult, true))
+            val backend = FrameGenRouting.select(FrameGenHardware.NPU, hybrid, true, true)
+            assertEquals(FrameGenBackend.LSFG_HYBRID, backend)
+            assertEquals("@framegen:anvil=mult=$mult:lsfg=yes:gpu=yes:hybrid=yes:flow=-1",
+                backend.filter(mult, -1))
+        }
+        assertEquals(FrameGenBackend.LSFG4_GPU,
+            FrameGenRouting.select(FrameGenHardware.NPU, hybrid, true, true, fourth = true))
+        assertEquals(FrameGenBackend.ANVIL_NPU,
+            FrameGenRouting.select(FrameGenHardware.NPU, hybrid, false, true))
+        assertEquals(FrameGenHardware.NPU, LsfgModel(2).hardware(hybrid))
+        assertEquals(FrameGenHardware.GPU, LsfgModel(1).hardware(hybrid))
+    }
+
     @Test fun lsfgChoiceDoesNotOverwriteAnvilHardware() {
         assertEquals(
             FrameGenBackend.LSFG_NPU,

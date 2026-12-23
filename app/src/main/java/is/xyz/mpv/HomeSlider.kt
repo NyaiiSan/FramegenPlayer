@@ -24,6 +24,7 @@ class HomeSlider(context: Context, attrs: AttributeSet) : RadioGroup(context, at
     private var dragging = false
     private var center = Float.NaN
     private var motion: ValueAnimator? = null
+    private var visibleSegments = 0
     private val easing = PathInterpolator(0.2f, 0f, 0f, 1f)
 
     init {
@@ -66,14 +67,16 @@ class HomeSlider(context: Context, attrs: AttributeSet) : RadioGroup(context, at
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        if (changed || !center.isFinite()) settle(false)
+        val count = (0 until childCount).count { getChildAt(it).visibility != GONE }
+        if (changed || !center.isFinite() || count != visibleSegments) settle(false)
+        visibleSegments = count
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         paint.color = track
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, paint)
         if (center.isFinite()) {
-            val half = (width - paddingLeft - paddingRight) / (2f * childCount)
+            val half = (width - paddingLeft - paddingRight) / (2f * visibleSegments.coerceAtLeast(1))
             val inset = paddingLeft.toFloat()
             paint.color = thumb
             canvas.drawRoundRect(center - half, inset, center + half, height - inset,
@@ -117,7 +120,8 @@ class HomeSlider(context: Context, attrs: AttributeSet) : RadioGroup(context, at
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 dragging = false
                 if (event.actionMasked == MotionEvent.ACTION_UP && isEnabled) {
-                    val closest = (0 until childCount).minBy { abs(event.x - buttonCenter(it)) }
+                    val closest = (0 until childCount).filter { getChildAt(it).visibility != GONE }
+                        .minBy { abs(event.x - buttonCenter(it)) }
                     val child = getChildAt(closest)
                     if (child.id != checkedRadioButtonId) {
                         child.performClick()

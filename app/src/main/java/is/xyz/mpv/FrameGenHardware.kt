@@ -3,10 +3,14 @@ package `is`.xyz.mpv
 /** Independent hardware preference for each engine. */
 internal enum class FrameGenHardware(val value: String) {
     NPU("npu"),
+    HYBRID("hybrid"),
     GPU("gpu");
 
+    val label get() = if (this == HYBRID) "混合" else name
+
     companion object {
-        fun from(value: String?, mult: Int): FrameGenHardware {
+        fun from(value: String?, mult: Int, allowHybrid: Boolean = false): FrameGenHardware {
+            if (value == HYBRID.value && !allowHybrid) return from(null, mult)
             if (value == null && mult in 3..4) return GPU
             return entries.firstOrNull { it.value == value } ?: NPU
         }

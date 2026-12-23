@@ -6,7 +6,7 @@
 #include "lsfg_color.h"
 
 // The LSFG worker participates. Keep the other three threads across frames.
-// Both 720 and 1080 divide into 12 stripes of complete 4:2:0 row pairs.
+// All four supported heights divide into 12 stripes of complete 4:2:0 row pairs.
 enum { LSFG_LANES = 4, LSFG_STRIPES = 12 };
 
 struct lsfg_converter {

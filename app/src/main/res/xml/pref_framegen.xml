@@ -17,6 +17,13 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/quality_and_display" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
+            android:key="framegen_lsfg_hybrid"
+            android:defaultValue="false"
+            android:title="@string/pref_lsfg_hybrid_title"
+            android:summary="@string/pref_lsfg_hybrid_summary"
+            app:iconSpaceReserved="false" />
+
         <ListPreference
             android:key="framegen_lsfg_flow"
             android:defaultValue="1280"

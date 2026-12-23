@@ -35,12 +35,14 @@ internal enum class FrameGenBackend(val lsfg: Boolean, val gpu: Boolean) {
     ANVIL_GPU(false, true),
     LSFG_NPU(true, false),
     LSFG_GPU(true, true),
+    LSFG_HYBRID(true, true),
     LSFG4_GPU(true, true);
 
     fun filter(mult: Int, flowWidth: Int = 1280): String {
         require(mult in 2..4)
         val flow = when {
             this == LSFG4_GPU -> ":fourth=yes:flow=$flowWidth"
+            this == LSFG_HYBRID -> ":hybrid=yes:flow=$flowWidth"
             lsfg -> ":flow=$flowWidth"
             else -> ""
         }
@@ -50,6 +52,12 @@ internal enum class FrameGenBackend(val lsfg: Boolean, val gpu: Boolean) {
 
 /** Pure backend arbitration shared by the home screen and the player. */
 internal object FrameGenRouting {
+    // A full QHD/UHD motion pyramid exceeds the tested 8 MiB Hexagon
+    // working set. Preserve native motion detail using the GPU for this file.
+    fun needsNativeGpu(hardware: FrameGenHardware, flow: Int, width: Int?, height: Int?): Boolean =
+        hardware != FrameGenHardware.GPU && flow == -1 &&
+            (width == 2560 && height == 1440 || width == 3840 && height == 2160)
+
     fun requestedHz(fps: Double, mult: Int): Float =
         if (mult in 2..4 && fps > 0 && fps <= 31.0) (fps * mult).toFloat() else 0f
 
@@ -64,6 +72,7 @@ internal object FrameGenRouting {
         val lsfgSelected = lsfgEnabled && lsfgDllInstalled && !lsfgFailed
         return when {
             lsfgSelected && fourth -> FrameGenBackend.LSFG4_GPU
+            lsfgSelected && lsfgHardware == FrameGenHardware.HYBRID -> FrameGenBackend.LSFG_HYBRID
             lsfgSelected && lsfgHardware == FrameGenHardware.GPU -> FrameGenBackend.LSFG_GPU
             lsfgSelected -> FrameGenBackend.LSFG_NPU
             anvilHardware == FrameGenHardware.GPU -> FrameGenBackend.ANVIL_GPU

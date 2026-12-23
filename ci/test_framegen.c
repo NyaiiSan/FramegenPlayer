@@ -31,6 +31,11 @@ int main(void)
         assert(lsfg_flow_width(1920, width) == width);
     }
     assert(lsfg_flow_width(1920, 0) == 1280);
+    assert(lsfg_flow_width(1280, -1) == 1280);
+    assert(lsfg_flow_width(1920, -1) == 1920);
+    assert(lsfg_flow_width(2560, -1) == 2560);
+    assert(lsfg_flow_width(3840, -1) == 3840);
+    assert(lsfg_flow_width(3840, 1280) == 1280);
     uint8_t a[W*H], b[W*H], mid[W*H], out[W*H];
     float fx[W*H], fy[W*H];
     memset(a, 16, sizeof(a));

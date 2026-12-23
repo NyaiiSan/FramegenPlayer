@@ -113,6 +113,7 @@
         <item>Performance · 1024 × 576</item>
         <item>Balanced · 1280 × 720</item>
         <item>Quality · 1536 × 864</item>
+        <item>Source resolution · GPU for 1440p and 4K</item>
     </string-array>
     <string-array name="upscale_values" translatable="false">
         <item></item>
@@ -123,5 +124,6 @@
         <item>1024</item>
         <item>1280</item>
         <item>1536</item>
+        <item>native</item>
     </string-array>
 </resources>

@@ -49,6 +49,7 @@ internal object FrameGen {
     const val MULT = "framegen_multiplier"
     const val LSFG = "framegen_lsfg"
     const val FOURTH = "framegen_lsfg_fourth"
+    const val HYBRID = "framegen_lsfg_hybrid"
     const val HARDWARE = "framegen_hardware"
     const val LSFG_HARDWARE = "framegen_lsfg_hardware"
     const val LSFG_AUTO_GPU = "framegen_lsfg_auto_gpu"
@@ -64,13 +65,15 @@ internal object FrameGen {
     fun preference(ctx: Context, lsfg: Boolean, mult: Int): FrameGenHardware {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         val old = prefs.getString(if (lsfg) LSFG_HARDWARE else HARDWARE, null)
-        return FrameGenHardware.from(prefs.getString(hardwareKey(lsfg, mult), old), mult)
+        return FrameGenHardware.from(prefs.getString(hardwareKey(lsfg, mult), old), mult,
+            lsfg && prefs.getBoolean(HYBRID, false))
     }
 
     fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)
         .getString("framegen_lsfg_flow", "1280")) {
         "1024" -> 1024
         "1536" -> 1536
+        "native" -> -1
         else -> 1280
     }
     // Older versions only checked shader resources, not device initialization.
@@ -92,7 +95,8 @@ internal object FrameGen {
     }
 
     private fun probe(ctx: Context, path: String) =
-        MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath, flowWidth(ctx))
+        MPVLib.probeLsfg(path, Elite.prepareLsfg(ctx)?.absolutePath, params(ctx).absolutePath,
+            flowWidth(ctx).takeIf { it > 0 } ?: 1280)
 
     fun needsCheck(ctx: Context): Boolean {
         if (!dll(ctx).isFile) return false

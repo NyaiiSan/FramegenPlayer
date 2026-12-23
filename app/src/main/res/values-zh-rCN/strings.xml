@@ -77,6 +77,9 @@
 
     <string name="pref_lsfg_auto_gpu_summary">保持当前光流精度，GPU 成功补帧后记住该倍率。</string>
     <string name="pref_lsfg_flow_title">LSFG 运动分析精度</string>
+    <string name="hardware_hybrid">混合</string>
+    <string name="pref_lsfg_hybrid_title">LSFG 3 混合计算</string>
+    <string name="pref_lsfg_hybrid_summary">在首页为各倍率添加「混合」选项。NPU 估计运动，GPU 合成画面。需要两种硬件均通过检查。</string>
     <string name="pref_peak_refresh_title">补帧时优先最高刷新率</string>
     <string name="pref_peak_refresh_summary">开启后，2× 等低倍率也会申请当前分辨率下的最高刷新率，可能增加耗电。关闭时，目标超过 60 帧会自动申请合适的高刷模式。</string>
 

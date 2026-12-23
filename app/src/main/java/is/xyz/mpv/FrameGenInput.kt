@@ -19,8 +19,10 @@ internal data class FrameGenInput(
         interlaced -> "隔行视频暂不支持补帧"
         fps > 31.0 -> "片源帧率超过 31 帧/秒，按原帧率播放"
         width == null || height == null -> null
-        width == 1920 && height == 1080 || lsfg && width == 1280 && height == 720 -> null
-        lsfg -> "分辨率 ${width}×$height 不支持，LSFG 仅支持 720p 和 1080p"
+        width == 1920 && height == 1080 -> null
+        lsfg && (width == 1280 && height == 720 || width == 2560 && height == 1440 ||
+            width == 3840 && height == 2160) -> null
+        lsfg -> "分辨率 ${width}×$height 不支持，LSFG 支持 16:9 的 720p、1080p、1440p 和 2160p"
         else -> "分辨率 ${width}×$height 不支持，ANVIL 仅支持 1920×1080"
     }
 }

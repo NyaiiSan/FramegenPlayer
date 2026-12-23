@@ -27,7 +27,7 @@ FourthChain::~FourthChain() {
 
 bool FourthChain::Init(const LsfgShaders& shaders, VkExtent2D extent, VkExtent2D flow,
                        const std::array<LsfgImage, 3>& targets, unsigned generations) {
-    if (generations < 1 || generations > 3 || flow.height < 512 || flow.height > 1024 ||
+    if (generations < 1 || generations > 3 || flow.height < 512 || flow.height > 2160 ||
         flow.width > extent.width || flow.height * extent.width != flow.width * extent.height)
         return false;
     for (unsigned i = 0; i < fourthCount; ++i) {

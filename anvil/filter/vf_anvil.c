@@ -2159,13 +2159,13 @@ static void qnn_cleanup(struct qnn_state *q)
 // Section 8: Filter state and workspace
 // ====================================================================
 
-struct fg_opts { int mult, flow; bool lsfg; bool gpu; bool fourth; };
+struct fg_opts { int mult, flow; bool lsfg; bool gpu; bool fourth, hybrid; };
 
 struct priv {
     int mult, emitted;
     double inference_ms;
     bool lsfg;
-    bool gpu, lsfg_failed, fourth;
+    bool gpu, lsfg_failed, fourth, hybrid;
     struct lsfg_video service;
     struct lsfg_queue queue;
     int flow;
@@ -2794,7 +2794,7 @@ static bool prepare_video(struct mp_filter *f, struct mp_frame *frame)
     struct mp_image *mpi = frame->data;
     p->frame_count++;
     int W = mpi->w, H = mpi->h;
-    bool size_ok = (W == 1920 && H == 1080) || (p->lsfg && W == 1280 && H == 720);
+    bool size_ok = p->lsfg ? lsfg_video_size(W, H) : (W == 1920 && H == 1080);
     bool hdr = mpi->params.color.transfer == PL_COLOR_TRC_PQ ||
                mpi->params.color.transfer == PL_COLOR_TRC_HLG ||
                mpi->params.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION ||
@@ -2848,7 +2848,7 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
     double prepared = lsfg_now_ms();
     int n = p->mult - 1;
     if (!reused)
-        n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow, p->fourth)
+        n = p->gpu ? lsfg_generate_gpu(v, cur, p->mult, b->out, flow, p->fourth, p->hybrid)
                    : lsfg_generate(v, cur, p->mult, b->out, flow, &p->queue, p->prev);
     if (n < 0 || !pair) {
         for (int i = 0; i < 3; ++i) mp_image_unrefp(&b->out[i]);
@@ -2856,7 +2856,7 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
             lsfg_release(v);
             p->lsfg_failed = true;
             MP_WARN(f, "LSFG %s: unavailable, check DLL and device support\n",
-                    p->gpu ? "Vulkan" : "Tier 2");
+                    p->hybrid ? "Hybrid" : p->gpu ? "Vulkan" : "Tier 2");
         }
     } else if (n > 0) {
         if (!p->fourth && !reused) lsfg_hold_save(&v->hold, n, b->out);
@@ -2884,10 +2884,10 @@ static void lsfg_run_batch(struct mp_filter *f, struct lsfg_batch *b)
             MP_INFO(f, "FrameGen: LSFG x%d timing %.1f %.1f %.1f %.1f %.1f %d %d %s %.1f %.1f %.1f %.1f\n", p->mult,
                     v->sum_ms * scale, v->peak_ms, v->input_ms * scale,
                     v->wait_ms * scale, v->output_ms * scale, v->hits, v->cuts,
-                    p->gpu ? "GPU" : "NPU", v->flow_ms * scale, v->synth_ms * scale,
+                    p->hybrid ? "HYBRID" : p->gpu ? "GPU" : "NPU", v->flow_ms * scale, v->synth_ms * scale,
                     v->cache_ms * scale, v->mip_ms * scale);
             MP_INFO(f, "LSFG[%s]: flow=%d total=%.1fms input=%.1f wait=%.1f dsp=%.1f output=%.1f overlapped=%d reused=%d/%d\n",
-                    p->gpu ? "Vulkan" : "Hexagon", flow, v->sum_ms * scale,
+                    p->hybrid ? "Hybrid" : p->gpu ? "Vulkan" : "Hexagon", flow, v->sum_ms * scale,
                     v->input_ms * scale, v->wait_ms * scale, v->dsp_ms * scale,
                     v->output_ms * scale, v->overlaps, v->hits, v->samples);
             lsfg_reset_timings(v);
@@ -3021,7 +3021,7 @@ static void f_process(struct mp_filter *f)
     } else if (lsfg_pump(&p->queue) && (++p->emitted == 1 || p->emitted % 60 == 0)) {
         MP_INFO(f, "FrameGen: %s x%d emitted=%d input=%d %s\n",
                 p->lsfg ? "LSFG" : "ANVIL", p->mult, p->emitted,
-                p->queue.emitted_input, p->gpu ? "GPU" : "NPU");
+                p->queue.emitted_input, p->hybrid ? "HYBRID" : p->gpu ? "GPU" : "NPU");
     }
 }
 
@@ -3075,6 +3075,7 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
     p->lsfg = opts->lsfg;
     p->gpu = opts->gpu;
     p->fourth = opts->fourth && p->lsfg && p->gpu;
+    p->hybrid = opts->hybrid && p->lsfg && p->gpu && !p->fourth;
     if (p->fourth) MP_INFO(f, "FrameGen: LSFG 4 GPU experimental\n");
     talloc_free(options);
 
@@ -3089,20 +3090,21 @@ static struct mp_filter *f_create(struct mp_filter *parent, void *options)
 
     if (!lsfg_queue_start(&p->queue, f, p->lsfg ? lsfg_run_batch : anvil_run_batch)) {
         if (p->lsfg)
-            MP_WARN(f, "LSFG %s: unavailable, could not start worker\n", p->gpu ? "Vulkan" : "Tier 2");
+            MP_WARN(f, "LSFG %s: unavailable, could not start worker\n", p->hybrid ? "Hybrid" : p->gpu ? "Vulkan" : "Tier 2");
         else
             MP_WARN(f, "ANVIL: bypass, could not start worker\n");
     }
 
     MP_INFO(f, "ANVIL VFI: %s x%d\n",
-            p->lsfg ? (p->gpu ? "LSFG Vulkan" : "LSFG Tier 2") : p->gpu ? "GPU" : "NPU", p->mult);
+            p->lsfg ? (p->hybrid ? "LSFG Hybrid" : p->gpu ? "LSFG Vulkan" : "LSFG Tier 2") : p->gpu ? "GPU" : "NPU", p->mult);
     return f;
 }
 
 #define OPT_BASE_STRUCT struct fg_opts
 static const m_option_t fg_fields[] = {
     {"mult", OPT_INT(mult), M_RANGE(2, 4)},
-    {"flow", OPT_INT(flow), M_RANGE(1024, 1536)},
+    {"flow", OPT_INT(flow), M_RANGE(-1, 1536)},
+    {"hybrid", OPT_BOOL(hybrid)},
     {"lsfg", OPT_BOOL(lsfg)},
     {"gpu", OPT_BOOL(gpu)},
     {"fourth", OPT_BOOL(fourth)},

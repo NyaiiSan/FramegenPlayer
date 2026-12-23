@@ -29,9 +29,10 @@ static inline bool lsfg_over_budget(struct lsfg_budget *b, double ms, double wai
     return switch_gpu;
 }
 
-// All input and flow sizes are 16:9. Keep the original 80% grid at 720p.
+// -1 uses the source grid. Keep the existing 80% grid for 720p presets.
 static inline int lsfg_flow_width(int width, int requested)
 {
+    if (requested == -1) return width;
     if (width == 1280 || requested == 1024) return 1024;
     return requested == 1536 ? 1536 : 1280;
 }

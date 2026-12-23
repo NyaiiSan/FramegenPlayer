@@ -6,6 +6,14 @@
 extern "C" {
 #endif
 struct lsfg_gpu;
+static inline int lsfg_video_size(int w, int h) {
+    return (w == 1280 && h == 720) || (w == 1920 && h == 1080) ||
+           (w == 2560 && h == 1440) || (w == 3840 && h == 2160);
+}
+struct lsfg_gpu *lsfg_gpu_open_hybrid(const char *dll, int width, int height, int multiplier, int flow_width);
+int lsfg_gpu_prepare(struct lsfg_gpu *gpu, unsigned history);
+const uint8_t *lsfg_gpu_mip(struct lsfg_gpu *gpu, unsigned history, unsigned level, unsigned *pitch);
+uint16_t *lsfg_gpu_motion(struct lsfg_gpu *gpu, unsigned generation, unsigned image);
 struct lsfg_gpu *lsfg_gpu_open(const char *dll, int width, int height, int multiplier, int flow_width);
 struct lsfg_gpu *lsfg_gpu_open_fourth(const char *dll, int width, int height, int multiplier, int flow_width);
 void lsfg_gpu_close(struct lsfg_gpu *gpu);

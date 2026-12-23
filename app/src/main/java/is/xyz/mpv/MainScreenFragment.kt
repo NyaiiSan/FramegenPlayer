@@ -154,6 +154,9 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         val choice = HomeHardware.resolve(mult, lsfg, model, arch != null && !checkingModel, fourth) {
             FrameGen.preference(ctx, lsfg, mult)
         }
+        val hybrid = lsfg && !fourth && model.third && !model.gpuOnly && !model.npuOnly &&
+            prefs.getBoolean(FrameGen.HYBRID, false)
+        screen.hardwareHybrid.visibility = if (hybrid) View.VISIBLE else View.GONE
         screen.hardware.showChoice(choice.selected?.ordinal, choice.key != null)
         val opacity = if (choice.selected == null) 0.38f else 1f
         screen.hardware.animate().cancel()
@@ -163,10 +166,11 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
             mult == 1 -> "补帧已关闭"
             checkingModel -> "正在验证本机模型"
             arch == null -> "当前设备不可用"
-            fourth -> "实验功能 · 仅 GPU · 720p / 1080p SDR"
+            fourth -> "实验功能 · 仅 GPU · 最高 4K SDR"
             lsfg && model.gpuOnly -> "当前模型仅支持 GPU"
             lsfg && model.npuOnly -> "当前模型仅支持 NPU"
-            lsfg -> "720p / 1080p SDR"
+            choice.selected == FrameGenHardware.HYBRID -> "NPU 估计运动 · GPU 合成画面"
+            lsfg -> "最高 4K SDR · 16:9"
             else -> "1080p SDR"
         }
 
@@ -174,8 +178,10 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         fun choose(value: FrameGenHardware) {
             val key = choice.key ?: return
             prefs.edit().putString(key, value.value).apply()
+            refreshEngine()
         }
         screen.hardwareNpu.setOnClickListener { choose(FrameGenHardware.NPU) }
+        screen.hardwareHybrid.setOnClickListener { if (hybrid) choose(FrameGenHardware.HYBRID) }
         screen.hardwareGpu.setOnClickListener { choose(FrameGenHardware.GPU) }
     }
 

@@ -10,6 +10,7 @@
 #include "lsfg_hold.h"
 #include "lsfg_queue.h"
 #include "lsfg_gpu.h"
+#include "lsfg_hybrid.h"
 #include "lsfg/lsfg_npu_local.h"
 
 struct lsfg_video {
@@ -108,7 +109,7 @@ static double lsfg_now_ms(void)
 // GPU mappings are coherent and owned by the Vulkan adapter. They
 // never enter the FastRPC allocator or its DMA-BUF synchronization path.
 static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
-                             int mult, struct mp_image **out, int flow, bool fourth)
+                             int mult, struct mp_image **out, int flow, bool fourth, bool hybrid)
 {
     double start = lsfg_now_ms();
     if (v->gpu && (v->width != img->w || v->height != img->h)) lsfg_release(v);
@@ -116,14 +117,34 @@ static int lsfg_generate_gpu(struct lsfg_video *v, struct mp_image *img,
         v->width = img->w;
         v->height = img->h;
         v->flow_width = flow;
-        v->gpu = (fourth ? lsfg_gpu_open_fourth : lsfg_gpu_open)(
+        v->gpu = (hybrid ? lsfg_gpu_open_hybrid : fourth ? lsfg_gpu_open_fourth : lsfg_gpu_open)(
             getenv("FRAMEGEN_LSFG_DLL"), img->w, img->h, mult, flow);
         if (!v->gpu || !lsfg_color_setup(v)) return -1;
+        if (hybrid) {
+            lsfg_npu_local_config cfg;
+            lsfg_npu_local_config_init(&cfg);
+            cfg.dsp_dir = getenv("QNN_DIR");
+            cfg.params_dir = getenv("FRAMEGEN_LSFG_PARAMS");
+            cfg.dll_path = getenv("FRAMEGEN_LSFG_DLL");
+            cfg.hold_hvx = mult >= 3;
+            if (!cfg.dsp_dir || !cfg.params_dir || !cfg.dll_path) return -1;
+            v->client = lsfg_npu_local_open(&cfg, flow, flow * 9 / 16);
+            if (!v->client) return -1;
+            v->opened = lsfg_now_ms();
+        }
+    }
+    if (hybrid) {
+        int ready = lsfg_npu_ready(v->client);
+        if (!ready && lsfg_now_ms() - v->opened < 30000) return 0;
+        if (ready != 1) return -1;
     }
     uint8_t *input = lsfg_gpu_pixels(v->gpu, 0);
     if (!lsfg_convert_pixels(&v->converter, &img, &input, 1, img->w * 4, true)) return -1;
     double submit = lsfg_now_ms();
-    int n = lsfg_gpu_run(v->gpu, v->history++);
+    int n = hybrid ? lsfg_hybrid_run(v->gpu, v->client, ++v->seq, v->history, mult, flow)
+                   : lsfg_gpu_run(v->gpu, v->history);
+    if (n < 0) return -1;
+    ++v->history;
     double complete = lsfg_now_ms();
     v->last_input_ms = submit - start;
     v->last_rpc_ms = complete - submit;
