@@ -23,6 +23,7 @@ class MainActivity : AppCompatActivity(R.layout.activity_main) {
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState == null) {
+            Elite.notifyGpuOnly(this)
             with (supportFragmentManager.beginTransaction()) {
                 setReorderingAllowed(true)
                 add(R.id.fragment_container_view, MainScreenFragment())

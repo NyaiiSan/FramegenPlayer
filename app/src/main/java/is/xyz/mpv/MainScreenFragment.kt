@@ -2,6 +2,7 @@ package `is`.xyz.mpv
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -90,7 +91,8 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
                     uri == null -> "已有的 LSFG 模型未通过检查"
                     else -> "无法导入 Lossless.dll"
                 }
-                val message = model?.message() ?: "无法完成检查，请重新选择 64 MiB 以内的 Lossless.dll。"
+                val message = model?.message(Elite.available(app) != null)
+                    ?: "无法完成检查，请重新选择 64 MiB 以内的 Lossless.dll。"
                 if (dialog?.isShowing == true || !isResumed) {
                     toast("$title\n$message")
                 } else {
@@ -137,24 +139,25 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
 
     private fun refreshEngine() {
         val ctx = requireContext()
-        val arch = Elite.available(ctx)
+        val npuAvailable = Elite.available(ctx) != null
         val screen = ui
         val mult = FrameGen.multiplier(ctx)
         val model = FrameGen.model(ctx)
         val lsfg = prefs.getBoolean(FrameGen.LSFG, false) && model.usable
         val fourth = lsfg && FrameGen.fourth(ctx, model)
         val engine = if (fourth) "LSFG 4" else if (lsfg) "LSFG 3" else "ANVIL"
-        screen.device.text = if (arch != null) "骁龙 ${arch.label}" else "此安装包未适配本机，请检查骁龙型号和构建选项"
-        listOf(screen.local, screen.folder, screen.smb, screen.webdav).forEach { it.isEnabled = arch != null }
-        screen.engine.isEnabled = arch != null && !checkingModel
+        screen.device.text = Elite.target?.let { "骁龙 ${it.label}" }
+            ?: Build.SOC_MODEL.trim().takeUnless { it.isEmpty() || it.equals(Build.UNKNOWN, true) }
+            ?: Build.MODEL
+        screen.engine.isEnabled = !checkingModel
         screen.engine.text = if (checkingModel) "正在检查 LSFG…" else "$engine  ▾"
         screen.engine.contentDescription = if (checkingModel) screen.engine.text else "选择补帧算法，当前 $engine"
         screen.rates.showChoice(mult - 1)
 
-        val choice = HomeHardware.resolve(mult, lsfg, model, arch != null && !checkingModel, fourth) {
+        val choice = HomeHardware.resolve(mult, lsfg, model, !checkingModel, fourth, npuAvailable) {
             FrameGen.preference(ctx, lsfg, mult)
         }
-        val hybrid = lsfg && !fourth && model.third && !model.gpuOnly && !model.npuOnly &&
+        val hybrid = npuAvailable && lsfg && !fourth && model.third && !model.gpuOnly && !model.npuOnly &&
             prefs.getBoolean(FrameGen.HYBRID, false)
         screen.hardwareHybrid.visibility = if (hybrid) View.VISIBLE else View.GONE
         screen.hardware.showChoice(choice.selected?.ordinal, choice.key != null)
@@ -165,7 +168,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
         screen.hint.text = when {
             mult == 1 -> "补帧已关闭"
             checkingModel -> "正在验证本机模型"
-            arch == null -> "当前设备不可用"
+            !npuAvailable -> getString(R.string.framegen_gpu_only)
             fourth -> "实验功能 · 仅 GPU · 最高 4K SDR"
             lsfg && model.gpuOnly -> "当前模型仅支持 GPU"
             lsfg && model.npuOnly -> "当前模型仅支持 NPU"
@@ -188,7 +191,7 @@ class MainScreenFragment : Fragment(R.layout.fragment_main_screen) {
     private fun selectEngine() {
         val ctx = requireContext()
         val model = FrameGen.model(ctx)
-        val installed = Elite.available(ctx) != null && FrameGen.dll(ctx).isFile
+        val installed = FrameGen.dll(ctx).isFile
         val choices = mutableListOf("ANVIL")
         fun option(show: Boolean, label: String): Int {
             if (!show) return -1

@@ -322,6 +322,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val dynamic = getDefaultSharedPreferences(this).getBoolean("material_you_theming", true)
         if (dynamic) DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(icicle)
+        if (icicle == null && isTaskRoot) Elite.notifyGpuOnly(this)
 
         // Do these here and not in MainActivity because mpv can be launched from a file browser
         Utils.copyAssets(this)
@@ -1614,7 +1615,7 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
         val fps = MPVLib.getPropertyDouble("container-fps") ?: 0.0
         val prefs = getDefaultSharedPreferences(this)
         val requested = FrameGen.multiplier(this)
-        val saved = if (requested > 1) FrameGen.savedHardware(this, true, requested) else null
+        val saved = if (requested > 1) FrameGen.effectiveHardware(this, true, requested) else null
         val hybridEnabled = prefs.getBoolean(FrameGen.HYBRID, false)
         val temporaryGpu = gpuTrial.temporaryGpu(requested, saved, hybridEnabled)
         val lsfgHardware = if (gpuTrial.applies(true, requested) || temporaryGpu)
@@ -1640,7 +1641,6 @@ class MPVActivity : AppCompatActivity(), MPVLib.EventObserver, TouchGesturesObse
             anvilFailed = false
         }
         val engineError = when {
-            Elite.available(this) == null -> "此安装包未适配本机"
             nativeGpu && backend == FrameGenBackend.LSFG_NPU -> "NPU 片上内存不足，请将运动分析精度调为均衡"
             !requestedGpu && !anvilInstalled -> "缺少适配本机的 NPU 补帧资源"
             requestedGpu && anvilFailed -> "GPU 补帧启动失败，已按原帧率播放"

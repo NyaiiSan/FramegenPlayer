@@ -50,12 +50,12 @@ systemctl --user status framegen-actions.service
 journalctl --user -u framegen-actions.service -n 50
 ```
 
-| target | 支持的 SoC | HTP | SDK |
+| target | NPU 适配的 SoC | HTP | SDK |
 | --- | --- | --- | --- |
 | `elite`（默认） | 8 Elite（SM8750）、8 Elite Gen 5（SM8850） | V79、V81 | QAIRT 2.42.0.251225 |
 | `gen6`（实验） | 8 Elite Gen 6（SM8950）、8 Elite Gen 6 Pro（SM8975） | V85，分别生成模型 | QAIRT 2.51.1.261002 |
 
-按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择目标。应用检查 Android 上报的 `Build.SOC_MODEL` 与 APK 资源。上述列表是构建目标，尚无这四款机型的真机验证结果。其他芯片或上报未知型号的设备不开放主界面播放入口。
+按 [Qualcomm SoC 对照表](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) 选择 NPU 构建目标。若 Android 上报的 `Build.SOC_MODEL` 未识别或 APK 缺少对应的 NPU 资源，应用启动时提示「当前设备仅支持 GPU 补帧」。本地文件、目录、SMB 和 WebDAV 仍可使用。开启补帧时，各倍率固定使用 GPU，NPU 置灰，混合计算隐藏。换回匹配的安装包后恢复已保存的硬件偏好。GPU 补帧仍取决于 Vulkan 驱动、视频格式和所选算法的初始化结果。
 
 编译任务只读仓库，不需要 NAS 凭证。官方签名任务额外使用 `actions: write` 删除中间产物。运行器在线下载依赖、官方 QAIRT SDK、[ANVIL-S ONNX](https://huggingface.co/NihilDigit/anvil) 和上游两段校准视频。视频和 ONNX 校验 SHA-256。CI 从 [lsfg-hexagon 的固定提交](https://github.com/daniel-h-0/lsfg-hexagon/tree/984b772a1bc525eb90775a46e47ee87dd926b3db) 编译主机端和 Hexagon DSP 端，并运行上游主机测试。生成的模型和厂商库仅进入构建输出，不提交到 Git。上游 8 Gen 3 的 V75 模型和四段演示视频不会打进 APK。
 

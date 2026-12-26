@@ -10,6 +10,9 @@ import java.nio.file.StandardCopyOption
 
 // Matches DllFeatures in anvil/lsfg_gpu/lsfg_dll.h. Unknown means a pre-upgrade import.
 internal class LsfgModel(val bits: Int) {
+    // An APK switch can leave a successful DSP probe from the previous build.
+    fun forDevice(npuAvailable: Boolean) = if (npuAvailable) this else LsfgModel(bits and 2.inv())
+
     val third get() = bits and 3 != 0
     val fourthGpu get() = fourthCandidate && bits and 64 != 0
     val usable get() = third || fourthGpu
@@ -25,13 +28,13 @@ internal class LsfgModel(val bits: Int) {
         else -> preferred
     }
 
-    fun message() = buildString {
+    fun message(npuAvailable: Boolean = true) = buildString {
         fun status(flag: Int, failure: Int) = when {
             bits and flag != 0 -> "初始化通过"
             bits and failure != 0 -> "本机初始化失败"
             else -> "未找到兼容模型"
         }
-        appendLine("LSFG 3 NPU · ${status(2, 32)}")
+        if (npuAvailable) appendLine("LSFG 3 NPU · ${status(2, 32)}")
         appendLine("LSFG 3 GPU · ${status(1, 16)}")
         if (fourthCandidate) appendLine("LSFG 4 GPU（实验）· ${status(64, 128)}")
         append(when {
@@ -68,8 +71,11 @@ internal object FrameGen {
         return prefs.getString(hardwareKey(lsfg, mult), old)
     }
 
+    fun effectiveHardware(ctx: Context, lsfg: Boolean, mult: Int) =
+        if (Elite.available(ctx) == null) FrameGenHardware.GPU.value else savedHardware(ctx, lsfg, mult)
+
     fun preference(ctx: Context, lsfg: Boolean, mult: Int) =
-        FrameGenHardware.from(savedHardware(ctx, lsfg, mult), mult,
+        FrameGenHardware.from(effectiveHardware(ctx, lsfg, mult), mult,
             lsfg && PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(HYBRID, false))
 
     fun flowWidth(ctx: Context) = when (PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -81,6 +87,7 @@ internal object FrameGen {
     }
     // Older versions only checked shader resources, not device initialization.
     private const val LSFG_FEATURES = "lsfg_dll_features_v3"
+    private const val GPU_ONLY_PROBE = "lsfg_gpu_only_probe"
     fun dll(ctx: Context) = File(ctx.noBackupFilesDir, "Lossless.dll")
     fun params(ctx: Context) = File(ctx.noBackupFilesDir, "lsfg-params")
     fun multiplier(ctx: Context) = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -89,6 +96,7 @@ internal object FrameGen {
         preference(ctx, false, mult.coerceIn(2, 4))
     fun model(ctx: Context) = LsfgModel(if (dll(ctx).isFile)
         PreferenceManager.getDefaultSharedPreferences(ctx).getInt(LSFG_FEATURES, 0) else 0)
+        .forDevice(Elite.available(ctx) != null)
     fun fourth(ctx: Context, model: LsfgModel = model(ctx)) =
         model.useFourth(PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(FOURTH, false))
     fun lsfgHardware(ctx: Context, mult: Int = multiplier(ctx)): FrameGenHardware {
@@ -105,7 +113,8 @@ internal object FrameGen {
         if (!dll(ctx).isFile) return false
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         val bits = prefs.getInt(LSFG_FEATURES, 0)
-        return !prefs.contains(LSFG_FEATURES) || (bits and 4 != 0 && bits and (64 or 128) == 0)
+        return !prefs.contains(LSFG_FEATURES) || (bits and 4 != 0 && bits and (64 or 128) == 0) ||
+            (prefs.getBoolean(GPU_ONLY_PROBE, false) && Elite.available(ctx) != null)
     }
 
     @Synchronized fun checkInstalled(ctx: Context, recheck: Boolean): LsfgModel {
@@ -113,6 +122,7 @@ internal object FrameGen {
         if (!recheck && !needsCheck(ctx)) return model(ctx)
         val model = LsfgModel(probe(ctx, dll(ctx).absolutePath))
         val editor = prefs.edit().putInt(LSFG_FEATURES, model.bits)
+            .putBoolean(GPU_ONLY_PROBE, Elite.available(ctx) == null)
         if (recheck && model.usable) editor.putBoolean(LSFG, true)
         editor.apply()
         return model
@@ -123,6 +133,7 @@ internal object FrameGen {
             stageDll(dll(ctx), it) { path -> probe(ctx, path) }
         }
         if (model.usable) PreferenceManager.getDefaultSharedPreferences(ctx).edit()
+            .putBoolean(GPU_ONLY_PROBE, Elite.available(ctx) == null)
             .putInt(LSFG_FEATURES, model.bits).putBoolean(LSFG, true).apply()
         return model
     }
@@ -131,7 +142,7 @@ internal object FrameGen {
         val file = dll(ctx)
         if (file.exists() && !file.delete()) return false
         PreferenceManager.getDefaultSharedPreferences(ctx).edit()
-            .remove(LSFG_FEATURES).remove(FOURTH).putBoolean(LSFG, false).apply()
+            .remove(LSFG_FEATURES).remove(GPU_ONLY_PROBE).remove(FOURTH).putBoolean(LSFG, false).apply()
         MPVLib.probeLsfg(null, null, null, 0)
         return params(ctx).deleteRecursively()
     }

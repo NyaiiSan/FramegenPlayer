@@ -32,9 +32,12 @@ class HomeSlider(context: Context, attrs: AttributeSet) : RadioGroup(context, at
     }
 
     fun showChoice(index: Int?, editable: Boolean = true) {
-        if (isEnabled != editable) {
-            isEnabled = editable
-            for (i in 0 until childCount) getChildAt(i).isEnabled = editable
+        isEnabled = editable
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            child.isEnabled = editable
+            // The parent already dims the entire slider when interpolation is off.
+            child.alpha = if (!editable && index != null && i != index) 0.38f else 1f
         }
         val id = index?.let { getChildAt(it).id } ?: NO_ID
         if (id == checkedRadioButtonId) return

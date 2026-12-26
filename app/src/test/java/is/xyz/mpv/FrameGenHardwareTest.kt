@@ -50,6 +50,32 @@ class FrameGenHardwareTest {
         assertEquals(HomeHardware(FrameGenHardware.NPU, null), locked(2, true))
     }
 
+    @Test fun gpuOnlyDeviceLocksAllEnginesWithoutWritingPreferences() {
+        val model = LsfgModel(3 or 4 or 64)
+        for (mult in 1..4) {
+            for ((lsfg, fourth) in listOf(false to false, true to false, true to true)) {
+                val choice = HomeHardware.resolve(mult, lsfg, model, true, fourth, npuAvailable = false) {
+                    error("A fixed GPU selection should not consult stored hardware")
+                }
+                assertEquals(HomeHardware(if (mult == 1) null else FrameGenHardware.GPU, null), choice)
+            }
+        }
+    }
+
+    @Test fun gpuOnlyDeviceIgnoresCachedDspResultsFromAnotherApk() {
+        val cached = LsfgModel(3 or 4 or 64)
+        val gpu = cached.forDevice(false)
+        assertEquals(true, gpu.gpuOnly)
+        assertEquals(true, gpu.fourthGpu)
+        assertEquals(false, gpu.message(false).contains("NPU"))
+        for (saved in FrameGenHardware.entries) {
+            assertEquals(FrameGenHardware.GPU, gpu.hardware(saved))
+            assertEquals(saved, cached.forDevice(true).hardware(saved))
+        }
+        assertEquals(false, LsfgModel(2).forDevice(false).usable)
+        assertEquals(true, LsfgModel(2 or 4 or 64).forDevice(false).useFourth(false))
+    }
+
     @Test fun gpuFallbackIsBoundToTheTestedMultiplier() {
         val trial = GpuTrial()
         val both = LsfgModel(3)

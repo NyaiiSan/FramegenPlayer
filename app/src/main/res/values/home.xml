@@ -40,4 +40,5 @@
         <item name="android:textColor">@color/home_segment_text</item>
         <item name="android:saveEnabled">false</item>
     </style>
+    <string name="framegen_gpu_only">当前设备仅支持 GPU 补帧</string>
 </resources>

@@ -18,6 +18,7 @@ import androidx.preference.ListPreference
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.color.DynamicColors
 import `is`.xyz.mpv.FrameGen
+import `is`.xyz.mpv.Elite
 import `is`.xyz.mpv.PlaybackStats
 import `is`.xyz.mpv.R
 import `is`.xyz.mpv.VideoLook
@@ -165,7 +166,13 @@ class PreferenceActivity : AppCompatActivity(),
                     if (model.gpuOnly) "GPU" else "NPU")
                 else -> getString(R.string.use_lsfg_summary)
             }
-            findPreference<Preference>(FrameGen.LSFG_AUTO_GPU)?.isEnabled = model.bits and 3 == 3
+            val npuAvailable = Elite.available(requireContext()) != null
+            findPreference<Preference>(FrameGen.HYBRID)?.apply {
+                isEnabled = npuAvailable
+                isVisible = npuAvailable
+            }
+            findPreference<Preference>(FrameGen.ANVIL_AUTO_GPU)?.isEnabled = npuAvailable
+            findPreference<Preference>(FrameGen.LSFG_AUTO_GPU)?.isEnabled = npuAvailable && model.bits and 3 == 3
         }
     }
 
